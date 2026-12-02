@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Мой Кешбэк & Подписки</title>
-  <link rel="stylesheet" href="style.css?v=33">
+  <link rel="stylesheet" href="style.css?v=34">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#121214">
@@ -103,17 +103,6 @@
         </div>
       </div>
 
-      <!-- Быстрая панель напоминаний о подписках -->
-      <div class="sub-reminders-bar">
-        <button type="button" class="btn-reminder-pill" id="btn-export-subs-ics">
-          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2.2" fill="none"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-          <span>Напоминания в Календарь</span>
-        </button>
-        <button type="button" class="btn-reminder-icon" id="btn-sub-notif-toggle" title="Уведомления в приложении">
-          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2.2" fill="none"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l-.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-        </button>
-      </div>
-
       <!-- Фильтры и сортировка -->
       <div class="list-actions">
         <span class="section-title">Все подписки</span>
@@ -129,14 +118,6 @@
       <div class="subscriptions-list" id="subs-container">
         <!-- Подписки будут сгенерированы динамически через app.js -->
       </div>
-
-      <!-- Кнопка добавить подписку (FAB) -->
-      <button class="fab" id="btn-add-sub" aria-label="Добавить подписку">
-        <svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" stroke-width="2.5" fill="none">
-          <line x1="12" y1="5" x2="12" y2="19"></line>
-          <line x1="5" y1="12" x2="19" y2="12"></line>
-        </svg>
-      </button>
     </section>
 
     <!-- Экран 3: Важные платежи -->
@@ -165,14 +146,6 @@
       <div class="payments-list" id="payments-container">
         <!-- События будут сгенерированы динамически через app.js -->
       </div>
-
-      <!-- Кнопка добавить событие (FAB) -->
-      <button class="fab" id="btn-add-payment" aria-label="Добавить событие">
-        <svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" stroke-width="2.5" fill="none">
-          <line x1="12" y1="5" x2="12" y2="19"></line>
-          <line x1="5" y1="12" x2="19" y2="12"></line>
-        </svg>
-      </button>
     </section>
 
     <!-- Экран 4: Аналитика и вклады -->
@@ -312,6 +285,20 @@
         </div>
       </div>
     </section>
+
+    <!-- Плавающие кнопки добавления (вынесены из экранов, чтобы не скакали при переключении вкладок) -->
+    <button class="fab" id="btn-add-sub" aria-label="Добавить подписку">
+      <svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" stroke-width="2.5" fill="none">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+    </button>
+    <button class="fab" id="btn-add-payment" aria-label="Добавить событие">
+      <svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" stroke-width="2.5" fill="none">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+    </button>
 
     <!-- Нижняя панель навигации -->
     <nav class="bottom-nav">
@@ -541,11 +528,6 @@
             <span class="slider round"></span>
           </label>
         </div>
-
-        <button type="button" class="btn-sub-calendar-single" id="btn-export-single-sub-ics" style="display: none;">
-          <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2.2" fill="none"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-          <span>Добавить напоминание в Календарь</span>
-        </button>
       </form>
       <div class="modal-footer">
         <button class="btn btn-danger btn-left" id="btn-delete-sub" style="display: none;">Удалить</button>
@@ -621,53 +603,59 @@
     </div>
   </div>
 
-  <!-- Модальное окно: Настройки (Синхронизация) -->
+  <!-- Модальное окно: Настройки (Синхронизация и уведомления) -->
   <div class="modal" id="settings-modal">
     <div class="modal-backdrop"></div>
     <div class="modal-content">
       <div class="modal-header">
-        <h2>Синхронизация данных</h2>
+        <h2>Настройки</h2>
         <button class="btn-close" id="btn-close-settings">&times;</button>
       </div>
-      <div class="modal-body" style="padding-top: 10px; max-height: 70dvh; overflow-y: auto;">
+      <div class="modal-body">
         
         <!-- Секция 1: Облачная синхронизация -->
-        <div style="border-bottom: 1px solid var(--border-color); padding-bottom: 20px; margin-bottom: 20px;">
-          <h3 style="font-size: 15px; margin-bottom: 8px; color: var(--text-primary);">Облачная авто-синхронизация</h3>
-          <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 14px; line-height: 1.4;">
-            Введите секретный ключ (любое слово или пароль), чтобы автоматически сохранять и обновлять ваши карты на компьютере и телефоне.
+        <div class="settings-section">
+          <h3 class="settings-section-title">Облачная синхронизация</h3>
+          <p class="settings-section-desc">
+            Введите секретный ключ (любое слово или пароль), чтобы автоматически сохранять и обновлять данные на всех устройствах.
           </p>
-          <div style="display: flex; gap: 8px; margin-bottom: 10px;">
-            <input type="text" id="sync-key-input" placeholder="Введите секретный ключ..." style="flex: 1; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border-color); background: rgba(255,255,255,0.03); color: var(--text-primary); font-size: 13px; outline: none;">
-            <button class="btn btn-primary" id="btn-save-sync-key" style="padding: 0 16px; border-radius: 10px; font-size: 13px;">Войти</button>
+          <div class="settings-input-row">
+            <input type="text" id="sync-key-input" placeholder="Введите секретный ключ...">
+            <button type="button" class="btn btn-primary" id="btn-save-sync-key">Войти</button>
           </div>
-          <div style="display: flex; gap: 8px; display: none;" id="sync-active-actions">
-            <button class="btn btn-secondary" id="btn-sync-now" style="flex: 1; justify-content: center; font-size: 12px; height: 38px; border: 1px solid var(--border-color); background: transparent; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
-              Обновить
+          <div class="settings-actions-row" style="display: none;" id="sync-active-actions">
+            <button type="button" class="btn btn-secondary" id="btn-sync-now" style="flex: 1;">
+              <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2.4" fill="none"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+              <span>Обновить</span>
             </button>
-            <button class="btn btn-danger" id="btn-disconnect-sync" style="justify-content: center; font-size: 12px; height: 38px; padding: 0 12px;">Выйти</button>
+            <button type="button" class="btn btn-danger" id="btn-disconnect-sync">Выйти</button>
           </div>
         </div>
 
-        <!-- Секция 2: Напоминания о подписках -->
-        <div style="border-bottom: 1px solid var(--border-color); padding-bottom: 20px; margin-bottom: 20px;">
-          <h3 style="font-size: 15px; margin-bottom: 8px; color: var(--text-primary);">Напоминания о подписках</h3>
-          <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 14px; line-height: 1.4;">
-            Для надёжных push-уведомлений на iPhone добавьте подписки в Календарь — он напомнит за 1 день и в день списания даже при закрытом сайте.
+        <!-- Секция 2: Уведомления -->
+        <div class="settings-section">
+          <h3 class="settings-section-title">Уведомления</h3>
+          <p class="settings-section-desc">
+            Контрольные напоминания за 1 день до даты оплаты, в день списания и по просроченным событиям.
           </p>
-          <div style="display: flex; flex-direction: column; gap: 10px;">
-            <button type="button" class="btn btn-primary" id="btn-settings-export-ics" style="width: 100%; justify-content: center; display: flex; align-items: center; gap: 8px; font-size: 13px; height: 42px;">
-              <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.2" fill="none"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-              Добавить все подписки в Календарь (.ics)
-            </button>
-            <div class="form-group-switch" style="margin: 4px 0 0 0;">
-              <div>
-                <label for="toggle-local-notifs" style="display: block; font-size: 13px; color: var(--text-primary);">Уведомления при открытии</label>
-                <span style="font-size: 11px; color: var(--text-secondary);">Показывать напоминание за 3 дня до списания</span>
+          <div class="settings-toggles-list">
+            <div class="form-group-switch settings-switch-row">
+              <div class="settings-switch-text">
+                <label for="toggle-sub-notifs">Подписки</label>
+                <span>Напоминать за 1 день до списания</span>
               </div>
               <label class="switch">
-                <input type="checkbox" id="toggle-local-notifs">
+                <input type="checkbox" id="toggle-sub-notifs">
+                <span class="slider round"></span>
+              </label>
+            </div>
+            <div class="form-group-switch settings-switch-row">
+              <div class="settings-switch-text">
+                <label for="toggle-pay-notifs">Важные платежи</label>
+                <span>Напоминать за 1 день до срока оплаты</span>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="toggle-pay-notifs">
                 <span class="slider round"></span>
               </label>
             </div>
@@ -675,26 +663,26 @@
         </div>
 
         <!-- Секция 3: Резервная копия через файл -->
-        <div>
-          <h3 style="font-size: 15px; margin-bottom: 8px; color: var(--text-primary);">Резервная копия (файлом)</h3>
-          <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 14px; line-height: 1.4;">
-            Вы можете вручную переносить данные через файл, если не хотите использовать интернет-синхронизацию.
+        <div class="settings-section settings-section-last">
+          <h3 class="settings-section-title">Резервная копия (файлом)</h3>
+          <p class="settings-section-desc">
+            Вы можете вручную переносить данные через файл, если не хотите использовать облачную синхронизацию.
           </p>
-          <div style="display: flex; flex-direction: column; gap: 10px;">
-            <button class="btn btn-primary" id="btn-export-data" style="width: 100%; justify-content: center; display: flex; align-items: center; gap: 8px; font-size: 13px; height: 42px;">
-              <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-              Экспортировать в файл
+          <div class="settings-stack-actions">
+            <button type="button" class="btn btn-primary btn-full" id="btn-export-data">
+              <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.4" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+              <span>Экспортировать в файл</span>
             </button>
             
-            <button class="btn btn-secondary" id="btn-import-trigger" style="width: 100%; justify-content: center; display: flex; align-items: center; gap: 8px; border: 1px solid var(--border-color); background: transparent; color: var(--text-primary); font-size: 13px; height: 42px;">
-              <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-              Импортировать из файла
+            <button type="button" class="btn btn-secondary btn-full" id="btn-import-trigger">
+              <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.4" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+              <span>Импортировать из файла</span>
             </button>
             <input type="file" id="import-file-input" accept=".json" style="display: none;">
           </div>
         </div>
         
-        <div id="settings-status-msg" style="font-size: 13px; text-align: center; display: none; padding: 10px; border-radius: 8px; background: rgba(255,255,255,0.05); margin-top: 16px; line-height: 1.4;"></div>
+        <div id="settings-status-msg" style="font-size: 13px; text-align: center; display: none; padding: 10px; border-radius: 10px; background: rgba(255,255,255,0.05); margin-top: 16px; line-height: 1.4;"></div>
       </div>
     </div>
   </div>
@@ -731,7 +719,7 @@
         <div class="close-month-summary" id="close-month-cards-summary" style="background: rgba(255,255,255,0.03); border-radius: 12px; padding: 14px; margin-bottom: 18px; border: 1px solid rgba(255,255,255,0.08);">
           <!-- Итоги по картам -->
         </div>
-        <button type="button" class="btn btn-primary" id="btn-confirm-close-month" style="width: 100%; justify-content: center; height: 44px; font-size: 14px;">
+        <button type="button" class="btn btn-primary btn-full" id="btn-confirm-close-month">
           Зафиксировать и обнулить карты
         </button>
       </div>
@@ -785,9 +773,9 @@
             </div>
           </div>
 
-          <div style="display: flex; gap: 12px; margin-top: 24px;">
-            <button type="button" class="btn btn-danger" id="btn-delete-deposit" style="display: none; flex: 1; justify-content: center; height: 42px; font-size: 13px;">Удалить</button>
-            <button type="submit" class="btn btn-primary" style="flex: 2; justify-content: center; height: 42px; font-size: 13px;">Сохранить</button>
+          <div class="modal-actions-row">
+            <button type="button" class="btn btn-danger" id="btn-delete-deposit" style="display: none; flex: 1;">Удалить</button>
+            <button type="submit" class="btn btn-primary" style="flex: 2;">Сохранить</button>
           </div>
         </form>
       </div>
@@ -840,9 +828,9 @@
             </div>
           </div>
 
-          <div style="display: flex; gap: 12px; margin-top: 20px;">
-            <button type="button" class="btn btn-danger" id="btn-delete-deposit-payout" style="display: none; flex: 1; justify-content: center; height: 44px; font-size: 13px;">Удалить доход</button>
-            <button type="submit" class="btn btn-primary" id="btn-save-deposit-action" style="flex: 2; justify-content: center; height: 44px; font-size: 14px;">Сохранить</button>
+          <div class="modal-actions-row">
+            <button type="button" class="btn btn-danger" id="btn-delete-deposit-payout" style="display: none; flex: 1;">Удалить доход</button>
+            <button type="submit" class="btn btn-primary" id="btn-save-deposit-action" style="flex: 2;">Сохранить</button>
           </div>
         </form>
       </div>
@@ -899,15 +887,15 @@
             <input type="number" id="history-entry-amount" inputmode="decimal" placeholder="Например: 3500" min="0" step="any" required>
           </div>
 
-          <div style="display: flex; gap: 12px; margin-top: 20px;">
-            <button type="button" class="btn btn-danger" id="btn-delete-history-entry" style="display: none; flex: 1; justify-content: center; height: 44px; font-size: 13px;">Удалить</button>
-            <button type="submit" class="btn btn-primary" style="flex: 2; justify-content: center; height: 44px; font-size: 14px;">Сохранить в историю</button>
+          <div class="modal-actions-row">
+            <button type="button" class="btn btn-danger" id="btn-delete-history-entry" style="display: none; flex: 1;">Удалить</button>
+            <button type="submit" class="btn btn-primary" style="flex: 2;">Сохранить в историю</button>
           </div>
         </form>
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=33"></script>
+  <script src="app.js?v=34"></script>
 </body>
 </html>

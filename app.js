@@ -979,7 +979,7 @@ function getLinkFormHtml(query) {
         <select id="search-link-select" style="padding: 8px 12px; font-size: 13px; border-radius: 8px; flex: 1; background: var(--bg-secondary); border: 1px solid var(--border-color); color: #fff;">
           ${optionsHtml}
         </select>
-        <button id="btn-link-search" class="btn btn-primary" style="padding: 8px 16px; font-size: 13px; border-radius: 8px; width: auto; height: auto; display: inline-flex;">Связать</button>
+        <button id="btn-link-search" class="btn btn-primary btn-sm">Связать</button>
       </div>
     </div>
   `;
@@ -1488,11 +1488,14 @@ function renderPayments() {
   let overdueCount = 0;
 
   sortedPayments.forEach(pay => {
-    const payDate = new Date(pay.date);
+    const payParts = String(pay.date || "").split('-').map(Number);
+    const payDate = payParts.length === 3
+      ? new Date(payParts[0], payParts[1] - 1, payParts[2])
+      : new Date(pay.date);
     payDate.setHours(0, 0, 0, 0);
 
     const diffTime = payDate - today;
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
     
     const isOverdue = diffDays < 0;
     const isNear = diffDays >= 0 && diffDays <= 7;
@@ -1599,9 +1602,18 @@ function updateCardSelectOptions() {
 // -------------------------------------------------------------
 // Взаимодействие и навигация
 // -------------------------------------------------------------
+function updateActiveFab(targetScreenId) {
+  const subFab = document.getElementById("btn-add-sub");
+  const payFab = document.getElementById("btn-add-payment");
+  if (subFab) subFab.classList.toggle("visible", targetScreenId === "subscriptions-screen");
+  if (payFab) payFab.classList.toggle("visible", targetScreenId === "payments-screen");
+}
+
 function setupNavigation() {
   const navItems = document.querySelectorAll(".nav-item");
   const screens = document.querySelectorAll(".screen");
+
+  updateActiveFab(state.activeTab);
 
   navItems.forEach(item => {
     item.addEventListener("click", () => {
@@ -1621,6 +1633,7 @@ function setupNavigation() {
       });
       
       state.activeTab = targetScreenId;
+      updateActiveFab(targetScreenId);
 
       if (targetScreenId === "analytics-screen") {
         renderAnalytics();
@@ -1665,7 +1678,7 @@ function openCardModal(cardId = null) {
       addCategoryRow(cat.name, cat.value);
     });
 
-    deleteBtn.style.display = "block";
+    deleteBtn.style.display = "inline-flex";
   } else {
     // Добавление новой
     document.getElementById("modal-card-title").textContent = "Новая карта";
@@ -2021,7 +2034,6 @@ function openSubModal(subId = null) {
   form.reset();
 
   const deleteBtn = document.getElementById("btn-delete-sub");
-  const singleCalBtn = document.getElementById("btn-export-single-sub-ics");
 
   if (subId) {
     // Редактирование
@@ -2037,18 +2049,13 @@ function openSubModal(subId = null) {
     document.getElementById("sub-card").value = sub.cardId;
     document.getElementById("sub-active").checked = sub.active !== false;
 
-    deleteBtn.style.display = "block";
-    if (singleCalBtn) {
-      singleCalBtn.style.display = "inline-flex";
-      singleCalBtn.onclick = () => exportSubscriptionsToCalendar(sub.id);
-    }
+    deleteBtn.style.display = "inline-flex";
   } else {
     // Добавление новой
     document.getElementById("modal-sub-title").textContent = "Новая подписка";
     document.getElementById("edit-sub-id").value = "";
     document.getElementById("sub-active").checked = true;
     deleteBtn.style.display = "none";
-    if (singleCalBtn) singleCalBtn.style.display = "none";
     
     // Установка сегодняшней даты по умолчанию
     const todayStr = new Date().toISOString().split("T")[0];
@@ -2126,7 +2133,7 @@ function openPaymentModal(paymentId = null) {
     document.getElementById("payment-date").value = pay.date;
     document.getElementById("payment-note").value = pay.note || "";
 
-    deleteBtn.style.display = "block";
+    deleteBtn.style.display = "inline-flex";
   } else {
     // Добавление нового
     document.getElementById("modal-payment-title").textContent = "Новый платеж";
@@ -2377,7 +2384,7 @@ function initSyncUI() {
       syncKeyInput.value = "";
       syncKeyInput.disabled = false;
     }
-    if (saveSyncKeyBtn) saveSyncKeyBtn.style.display = "block";
+    if (saveSyncKeyBtn) saveSyncKeyBtn.style.display = "inline-flex";
     if (syncActiveActions) syncActiveActions.style.display = "none";
   }
 
@@ -2651,7 +2658,7 @@ function setupEventListeners() {
 }
 
 // -------------------------------------------------------------
-// Уведомления, Напоминания (Календарь .ics) и Бейджи навигации
+// Уведомления (за 1 день до оплаты) и Бейджи навигации
 // -------------------------------------------------------------
 
 function getMonthlySubscriptionsSpend() {
@@ -2669,28 +2676,40 @@ function getMonthlySubscriptionsSpend() {
   return totalMonthly;
 }
 
-function getUpcomingSubscriptions(maxDays = 3) {
-  if (!Array.isArray(state.subscriptions)) return [];
+function getLocalDateDiffDays(dateStr) {
+  if (!dateStr) return Infinity;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
+  const parts = String(dateStr).split('-').map(Number);
+  const target = parts.length === 3
+    ? new Date(parts[0], parts[1] - 1, parts[2])
+    : new Date(dateStr);
+  target.setHours(0, 0, 0, 0);
+  return Math.round((target - today) / (1000 * 60 * 60 * 24));
+}
 
+function getUpcomingSubscriptions(maxDays = 1) {
+  if (!Array.isArray(state.subscriptions)) return [];
   return state.subscriptions
     .filter(sub => sub.active !== false && sub.date)
-    .map(sub => {
-      const parts = sub.date.split('-').map(Number);
-      if (parts.length !== 3) return null;
-      const subDate = new Date(parts[0], parts[1] - 1, parts[2]);
-      const diffDays = Math.round((subDate - today) / (1000 * 60 * 60 * 24));
-      return { sub, diffDays };
-    })
-    .filter(item => item && item.diffDays <= maxDays)
+    .map(sub => ({ sub, diffDays: getLocalDateDiffDays(sub.date) }))
+    .filter(item => item.diffDays <= maxDays)
+    .sort((a, b) => a.diffDays - b.diffDays);
+}
+
+function getUpcomingPayments(maxDays = 1) {
+  if (!Array.isArray(state.payments)) return [];
+  return state.payments
+    .filter(pay => pay && pay.date)
+    .map(pay => ({ pay, diffDays: getLocalDateDiffDays(pay.date) }))
+    .filter(item => item.diffDays <= maxDays)
     .sort((a, b) => a.diffDays - b.diffDays);
 }
 
 function updateNavBadges() {
   const subsBadge = document.getElementById("nav-badge-subs");
   if (subsBadge) {
-    const dueSubs = getUpcomingSubscriptions(3).length;
+    const dueSubs = getUpcomingSubscriptions(1).length;
     if (dueSubs > 0) {
       subsBadge.textContent = dueSubs > 9 ? "9+" : String(dueSubs);
       subsBadge.style.display = "inline-block";
@@ -2700,17 +2719,8 @@ function updateNavBadges() {
   }
 
   const payBadge = document.getElementById("nav-badge-payments");
-  if (payBadge && Array.isArray(state.payments)) {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    let duePayments = 0;
-    state.payments.forEach(pay => {
-      if (!pay.date) return;
-      const payDate = new Date(pay.date);
-      payDate.setHours(0, 0, 0, 0);
-      const diffDays = Math.ceil((payDate - today) / (1000 * 60 * 60 * 24));
-      if (diffDays <= 3) duePayments++;
-    });
+  if (payBadge) {
+    const duePayments = getUpcomingPayments(1).length;
     if (duePayments > 0) {
       payBadge.textContent = duePayments > 9 ? "9+" : String(duePayments);
       payBadge.style.display = "inline-block";
@@ -2720,170 +2730,118 @@ function updateNavBadges() {
   }
 }
 
-function escapeIcsText(str) {
-  return String(str || "")
-    .replace(/\\/g, "\\\\")
-    .replace(/\n/g, "\\n")
-    .replace(/,/g, "\\,")
-    .replace(/;/g, "\\;");
+function formatDueWhen(diffDays) {
+  if (diffDays < 0) return "просрочено";
+  if (diffDays === 0) return "сегодня";
+  if (diffDays === 1) return "завтра";
+  return `через ${diffDays} дн.`;
 }
 
-function formatIcsDateOnly(dateStr) {
-  return String(dateStr || "").replace(/-/g, "");
-}
+function checkAndNotifyUpcomingEvents(forceShow = false, targetType = "all") {
+  const subEnabled = localStorage.getItem("sub_local_notifs") === "true";
+  const payEnabled = localStorage.getItem("pay_local_notifs") === "true";
 
-function addOneDayIcs(dateStr) {
-  const parts = String(dateStr || "").split('-').map(Number);
-  if (parts.length !== 3) return formatIcsDateOnly(dateStr);
-  const d = new Date(parts[0], parts[1] - 1, parts[2] + 1);
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-}
+  const checkSubs = (targetType === "all" || targetType === "subs") && subEnabled;
+  const checkPays = (targetType === "all" || targetType === "payments") && payEnabled;
 
-function exportSubscriptionsToCalendar(singleSubId = null) {
-  const subs = singleSubId
-    ? state.subscriptions.filter(s => s.id === singleSubId)
-    : state.subscriptions.filter(s => s.active !== false && s.date);
-
-  if (subs.length === 0) {
-    showCopyNotification("Нет активных подписок для добавления в Календарь");
-    return;
-  }
-
-  const dtStamp = new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
-  const events = subs.map(sub => {
-    const linkedCard = state.cards.find(c => c.id === sub.cardId);
-    const cardLabel = linkedCard ? linkedCard.name : "Не указана";
-    const start = formatIcsDateOnly(sub.date);
-    const end = addOneDayIcs(sub.date);
-    const rrule = sub.period === "yearly" ? "FREQ=YEARLY" : "FREQ=MONTHLY";
-    const summary = escapeIcsText(`Оплата: ${sub.name} (${Number(sub.cost).toLocaleString('ru-RU')} ₽)`);
-    const desc = escapeIcsText(`Подписка: ${sub.name}\\nСумма: ${sub.cost} ₽\\nКарта: ${cardLabel}`);
-    const uid = `sub-${sub.id}@my-cashback.local`;
-
-    return [
-      "BEGIN:VEVENT",
-      `UID:${uid}`,
-      `DTSTAMP:${dtStamp}`,
-      `DTSTART;VALUE=DATE:${start}`,
-      `DTEND;VALUE=DATE:${end}`,
-      `RRULE:${rrule}`,
-      `SUMMARY:${summary}`,
-      `DESCRIPTION:${desc}`,
-      "BEGIN:VALARM",
-      "ACTION:DISPLAY",
-      `DESCRIPTION:${escapeIcsText(`Завтра списание: ${sub.name} — ${sub.cost} ₽`)}`,
-      "TRIGGER:-PT14H",
-      "END:VALARM",
-      "BEGIN:VALARM",
-      "ACTION:DISPLAY",
-      `DESCRIPTION:${escapeIcsText(`Сегодня списание: ${sub.name} — ${sub.cost} ₽`)}`,
-      "TRIGGER:PT10H",
-      "END:VALARM",
-      "END:VEVENT"
-    ].join("\r\n");
-  }).join("\r\n");
-
-  const icsContent = [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//My Cashback//Subscriptions Reminders//RU",
-    "CALSCALE:GREGORIAN",
-    "METHOD:PUBLISH",
-    "X-WR-CALNAME:Подписки",
-    events,
-    "END:VCALENDAR"
-  ].join("\r\n");
-
-  const blob = new Blob([icsContent], { type: "text/calendar;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = singleSubId ? `podpiska-${singleSubId}.ics` : "podpiski-napominaniya.ics";
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
-
-  showCopyNotification(
-    singleSubId
-      ? "Файл .ics создан — откройте его, чтобы добавить в Календарь"
-      : `Подготовлено напоминаний: ${subs.length}. Откройте файл для добавления в Календарь`
-  );
-}
-
-function checkAndNotifyUpcomingSubscriptions(forceShow = false) {
-  const enabled = localStorage.getItem("sub_local_notifs") === "true";
-  if (!enabled && !forceShow) return;
-
-  const due = getUpcomingSubscriptions(3);
-  if (due.length === 0) return;
+  if (!checkSubs && !checkPays) return;
 
   const todayKey = new Date().toISOString().split("T")[0];
-  if (!forceShow && localStorage.getItem("sub_notif_last_date") === todayKey) {
+  if (!forceShow && localStorage.getItem("events_notif_last_date") === todayKey) {
     return;
   }
 
-  const lines = due.slice(0, 3).map(({ sub, diffDays }) => {
-    const when = diffDays < 0 ? "просрочено" : diffDays === 0 ? "сегодня" : diffDays === 1 ? "завтра" : `через ${diffDays} дн.`;
-    return `${sub.name} (${sub.cost} ₽ — ${when})`;
-  });
-  const bodyText = lines.join(", ") + (due.length > 3 ? ` и ещё ${due.length - 3}` : "");
+  const parts = [];
 
-  localStorage.setItem("sub_notif_last_date", todayKey);
+  if (checkSubs) {
+    const dueSubs = getUpcomingSubscriptions(1);
+    if (dueSubs.length > 0) {
+      const subText = dueSubs.slice(0, 3)
+        .map(({ sub, diffDays }) => `${sub.name} (${Number(sub.cost).toLocaleString('ru-RU')} ₽ — ${formatDueWhen(diffDays)})`)
+        .join(", ");
+      parts.push(`Подписки: ${subText}${dueSubs.length > 3 ? ` и ещё ${dueSubs.length - 3}` : ""}`);
+    }
+  }
+
+  if (checkPays) {
+    const duePays = getUpcomingPayments(1);
+    if (duePays.length > 0) {
+      const payText = duePays.slice(0, 3)
+        .map(({ pay, diffDays }) => `${pay.name} (${Number(pay.amount || 0).toLocaleString('ru-RU')} ₽ — ${formatDueWhen(diffDays)})`)
+        .join(", ");
+      parts.push(`Платежи: ${payText}${duePays.length > 3 ? ` и ещё ${duePays.length - 3}` : ""}`);
+    }
+  }
+
+  if (parts.length === 0) return;
+
+  const bodyText = parts.join(" • ");
+  localStorage.setItem("events_notif_last_date", todayKey);
 
   if ("Notification" in window && Notification.permission === "granted") {
     if (navigator.serviceWorker && navigator.serviceWorker.controller) {
       navigator.serviceWorker.ready.then(reg => {
         if (reg && reg.showNotification) {
-          reg.showNotification("Ближайшие оплаты подписок", {
+          reg.showNotification("Напоминание об оплате", {
             body: bodyText,
             icon: "./icon.svg",
             badge: "./icon.svg",
-            tag: "subs-reminder"
+            tag: "payments-subs-reminder"
           });
         }
       }).catch(() => {});
     } else {
       try {
-        new Notification("Ближайшие оплаты подписок", { body: bodyText, icon: "./icon.svg" });
+        new Notification("Напоминание об оплате", { body: bodyText, icon: "./icon.svg" });
       } catch (e) {}
     }
   } else {
-    showCopyNotification(`Напоминание: ${bodyText}`);
+    showCopyNotification(bodyText);
   }
 }
 
 function initNotificationSettingsUI() {
-  const toggle = document.getElementById("toggle-local-notifs");
-  if (!toggle) return;
+  const subToggle = document.getElementById("toggle-sub-notifs");
+  const payToggle = document.getElementById("toggle-pay-notifs");
 
-  toggle.checked = localStorage.getItem("sub_local_notifs") === "true";
-  toggle.onchange = async () => {
-    if (toggle.checked) {
-      if ("Notification" in window && Notification.permission === "default") {
-        try {
-          await Notification.requestPermission();
-        } catch (e) {}
-      }
-      localStorage.setItem("sub_local_notifs", "true");
-      localStorage.removeItem("sub_notif_last_date");
-      showCopyNotification("Уведомления о подписках включены");
-      checkAndNotifyUpcomingSubscriptions(true);
-    } else {
-      localStorage.setItem("sub_local_notifs", "false");
-      showCopyNotification("Уведомления отключены");
+  const requestNotifPermissionIfNeeded = async () => {
+    if ("Notification" in window && Notification.permission === "default") {
+      try {
+        await Notification.requestPermission();
+      } catch (e) {}
     }
   };
 
-  const exportBarBtn = document.getElementById("btn-export-subs-ics");
-  if (exportBarBtn) exportBarBtn.onclick = () => exportSubscriptionsToCalendar();
+  if (subToggle) {
+    subToggle.checked = localStorage.getItem("sub_local_notifs") === "true";
+    subToggle.onchange = async () => {
+      if (subToggle.checked) {
+        await requestNotifPermissionIfNeeded();
+        localStorage.setItem("sub_local_notifs", "true");
+        localStorage.removeItem("events_notif_last_date");
+        showCopyNotification("Уведомления о подписках (за 1 день) включены");
+        checkAndNotifyUpcomingEvents(true, "subs");
+      } else {
+        localStorage.setItem("sub_local_notifs", "false");
+        showCopyNotification("Уведомления о подписках отключены");
+      }
+    };
+  }
 
-  const exportSettingsBtn = document.getElementById("btn-settings-export-ics");
-  if (exportSettingsBtn) exportSettingsBtn.onclick = () => exportSubscriptionsToCalendar();
-
-  const notifShortcutBtn = document.getElementById("btn-sub-notif-toggle");
-  if (notifShortcutBtn) {
-    notifShortcutBtn.onclick = () => openModal("settings-modal");
+  if (payToggle) {
+    payToggle.checked = localStorage.getItem("pay_local_notifs") === "true";
+    payToggle.onchange = async () => {
+      if (payToggle.checked) {
+        await requestNotifPermissionIfNeeded();
+        localStorage.setItem("pay_local_notifs", "true");
+        localStorage.removeItem("events_notif_last_date");
+        showCopyNotification("Уведомления о платежах (за 1 день) включены");
+        checkAndNotifyUpcomingEvents(true, "payments");
+      } else {
+        localStorage.setItem("pay_local_notifs", "false");
+        showCopyNotification("Уведомления о платежах отключены");
+      }
+    };
   }
 }
 
@@ -3198,7 +3156,7 @@ function openDepositModal(depositId = null) {
       }
 
       if (titleEl) titleEl.textContent = "Редактировать счёт / вклад";
-      if (deleteBtn) deleteBtn.style.display = "block";
+      if (deleteBtn) deleteBtn.style.display = "inline-flex";
     }
   } else {
     if (titleEl) titleEl.textContent = "Добавить счёт / вклад";
@@ -3355,7 +3313,7 @@ function updateDepositPayoutModalState() {
   const existingPayout = deposit.history && deposit.history.find(h => h.monthKey === monthKey);
 
   if (existingPayout) {
-    if (deletePayoutBtn) deletePayoutBtn.style.display = "block";
+    if (deletePayoutBtn) deletePayoutBtn.style.display = "inline-flex";
     if (amountInput) amountInput.value = existingPayout.amount;
     if (hintEl) hintEl.innerHTML = `<span style="color: #30d158; font-weight: 600;">✓ Зафиксирован доход: ${Number(existingPayout.amount).toLocaleString('ru-RU')} ₽</span> (можно изменить или удалить)`;
   } else {
@@ -3912,7 +3870,7 @@ function renderDepositsList() {
     container.innerHTML = `
       <div style="text-align: center; color: var(--text-secondary); padding: 24px 12px; background: rgba(255,255,255,0.02); border-radius: 14px; border: 1px dashed var(--border-color);">
         <p style="font-weight: 500;">У вас пока нет активных счетов или вкладов</p>
-        <button class="btn btn-secondary" onclick="openDepositModal()" style="margin-top: 10px; font-size: 12px; padding: 6px 14px;">+ Добавить счёт</button>
+        <button class="btn btn-secondary btn-sm" onclick="openDepositModal()" style="margin-top: 10px;">+ Добавить счёт</button>
       </div>
     `;
     return;
@@ -4303,7 +4261,7 @@ function openHistoryEntryModal(historyId = null, prefillMonthKey = null) {
       }
 
       if (titleEl) titleEl.textContent = `Редактировать — ${entry.label || formatMonthKeyFull(entry.monthKey)}`;
-      if (deleteBtn) deleteBtn.style.display = "block";
+      if (deleteBtn) deleteBtn.style.display = "inline-flex";
       if (pullBox) pullBox.style.display = "none";
     }
   } else {
@@ -4556,14 +4514,14 @@ window.onload = () => {
   if (storedKey) {
     updateSyncIndicator("synced");
     pullDataFromCloud(storedKey)
-      .then(() => checkAndNotifyUpcomingSubscriptions(false))
+      .then(() => checkAndNotifyUpcomingEvents(false))
       .catch(err => {
         console.error("Ошибка автозагрузки при запуске:", err);
         updateSyncIndicator("error");
       });
   } else {
     updateSyncIndicator("disconnected");
-    checkAndNotifyUpcomingSubscriptions(false);
+    checkAndNotifyUpcomingEvents(false);
   }
   
   // Автоматическое управление Service Worker (выключен на localhost для разработки, включен в сети)
