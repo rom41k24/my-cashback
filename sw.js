@@ -1,9 +1,9 @@
-const CACHE_NAME = 'cashback-tracker-v22';
+const CACHE_NAME = 'cashback-tracker-v33';
 const ASSETS = [
   './',
   './index.html',
-  './style.css',
-  './app.js?v=22',
+  './style.css?v=33',
+  './app.js?v=33',
   './manifest.json',
   './icon.svg'
 ];
@@ -53,5 +53,18 @@ self.addEventListener('fetch', event => {
       .catch(() => {
         return caches.match(event.request);
       })
+  );
+});
+
+// Открытие или фокус приложения при нажатии на уведомление
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(windowClients => {
+      for (const client of windowClients) {
+        if ('focus' in client) return client.focus();
+      }
+      if (clients.openWindow) return clients.openWindow('./');
+    })
   );
 });

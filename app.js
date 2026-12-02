@@ -451,9 +451,13 @@ let state = {
   cards: [],
   subscriptions: [],
   payments: [],
-  cashbackHistory: [], // [{ id, monthKey, label, totalCashback, byCard, timestamp }]
+  cashbackHistory: [], // [{ id, monthKey, label, totalCashback, byBank, byCard, timestamp }]
   deposits: [], // [{ id, bank, name, amount, rate, payoutDay, calcType, history }]
-  analyticsPeriod: 'month', // 'month', '3months', '6months', 'all'
+  analyticsPeriod: '3months', // '3months', '6months', 'year', 'all'
+  analyticsSubTab: 'overview', // 'overview', 'deposits', 'history'
+  selectedChartMonthKey: null, // 'YYYY-MM' при тапе на конкретный столбец графика
+  historyShowAll: false, // Показать всю историю или только последние 4 месяца
+  expandedHistoryIds: new Set(), // Раскрытые строки accordion в истории кешбэка
   activeTab: "cashback-screen",
   sortMode: "date-asc", // Сортировка подписок: date-asc, date-desc, cost-asc, cost-desc
   userSynonyms: {} // Пользовательские синонимы, связанные вручную
@@ -1454,6 +1458,9 @@ function renderSubscriptions() {
   document.getElementById("total-spend").textContent = `${totalMonthly.toLocaleString('ru-RU')} ₽`;
   document.getElementById("total-spend-yearly").textContent = `~${totalYearly.toLocaleString('ru-RU')} ₽ в год`;
   document.getElementById("sub-count").textContent = getSubscriptionCountWord(state.subscriptions.length);
+
+  // Обновляем бейдж на нижней навигации
+  updateNavBadges();
 }
 
 // Склонение слова "подписка"
@@ -1572,6 +1579,9 @@ function renderPayments() {
       summarySubEl.style.color = "";
     }
   }
+
+  // Обновляем бейдж на нижней навигации
+  updateNavBadges();
 }
 
 // Заполнение выпадающего списка карт
@@ -1611,6 +1621,11 @@ function setupNavigation() {
       });
       
       state.activeTab = targetScreenId;
+
+      if (targetScreenId === "analytics-screen") {
+        renderAnalytics();
+        requestAnimationFrame(() => scrollAnalyticsChartToEnd());
+      }
     });
   });
 }
@@ -2006,6 +2021,7 @@ function openSubModal(subId = null) {
   form.reset();
 
   const deleteBtn = document.getElementById("btn-delete-sub");
+  const singleCalBtn = document.getElementById("btn-export-single-sub-ics");
 
   if (subId) {
     // Редактирование
@@ -2022,12 +2038,17 @@ function openSubModal(subId = null) {
     document.getElementById("sub-active").checked = sub.active !== false;
 
     deleteBtn.style.display = "block";
+    if (singleCalBtn) {
+      singleCalBtn.style.display = "inline-flex";
+      singleCalBtn.onclick = () => exportSubscriptionsToCalendar(sub.id);
+    }
   } else {
     // Добавление новой
     document.getElementById("modal-sub-title").textContent = "Новая подписка";
     document.getElementById("edit-sub-id").value = "";
     document.getElementById("sub-active").checked = true;
     deleteBtn.style.display = "none";
+    if (singleCalBtn) singleCalBtn.style.display = "none";
     
     // Установка сегодняшней даты по умолчанию
     const todayStr = new Date().toISOString().split("T")[0];
@@ -2067,6 +2088,7 @@ function saveSubscription() {
 
   saveState("cashback_subs", JSON.stringify(state.subscriptions));
   renderSubscriptions();
+  renderAnalytics();
   closeModal("sub-modal");
 }
 
@@ -2079,6 +2101,7 @@ function deleteSubscription() {
     state.subscriptions = state.subscriptions.filter(s => s.id !== id);
     saveState("cashback_subs", JSON.stringify(state.subscriptions));
     renderSubscriptions();
+    renderAnalytics();
     closeModal("sub-modal");
   }
 }
@@ -2628,13 +2651,431 @@ function setupEventListeners() {
 }
 
 // -------------------------------------------------------------
+// Уведомления, Напоминания (Календарь .ics) и Бейджи навигации
+// -------------------------------------------------------------
+
+function getMonthlySubscriptionsSpend() {
+  if (!Array.isArray(state.subscriptions)) return 0;
+  let totalMonthly = 0;
+  state.subscriptions.forEach(sub => {
+    if (sub.active === false) return;
+    const cost = Number(sub.cost) || 0;
+    if (sub.period === "yearly") {
+      totalMonthly += Math.round(cost / 12);
+    } else {
+      totalMonthly += cost;
+    }
+  });
+  return totalMonthly;
+}
+
+function getUpcomingSubscriptions(maxDays = 3) {
+  if (!Array.isArray(state.subscriptions)) return [];
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  return state.subscriptions
+    .filter(sub => sub.active !== false && sub.date)
+    .map(sub => {
+      const parts = sub.date.split('-').map(Number);
+      if (parts.length !== 3) return null;
+      const subDate = new Date(parts[0], parts[1] - 1, parts[2]);
+      const diffDays = Math.round((subDate - today) / (1000 * 60 * 60 * 24));
+      return { sub, diffDays };
+    })
+    .filter(item => item && item.diffDays <= maxDays)
+    .sort((a, b) => a.diffDays - b.diffDays);
+}
+
+function updateNavBadges() {
+  const subsBadge = document.getElementById("nav-badge-subs");
+  if (subsBadge) {
+    const dueSubs = getUpcomingSubscriptions(3).length;
+    if (dueSubs > 0) {
+      subsBadge.textContent = dueSubs > 9 ? "9+" : String(dueSubs);
+      subsBadge.style.display = "inline-block";
+    } else {
+      subsBadge.style.display = "none";
+    }
+  }
+
+  const payBadge = document.getElementById("nav-badge-payments");
+  if (payBadge && Array.isArray(state.payments)) {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    let duePayments = 0;
+    state.payments.forEach(pay => {
+      if (!pay.date) return;
+      const payDate = new Date(pay.date);
+      payDate.setHours(0, 0, 0, 0);
+      const diffDays = Math.ceil((payDate - today) / (1000 * 60 * 60 * 24));
+      if (diffDays <= 3) duePayments++;
+    });
+    if (duePayments > 0) {
+      payBadge.textContent = duePayments > 9 ? "9+" : String(duePayments);
+      payBadge.style.display = "inline-block";
+    } else {
+      payBadge.style.display = "none";
+    }
+  }
+}
+
+function escapeIcsText(str) {
+  return String(str || "")
+    .replace(/\\/g, "\\\\")
+    .replace(/\n/g, "\\n")
+    .replace(/,/g, "\\,")
+    .replace(/;/g, "\\;");
+}
+
+function formatIcsDateOnly(dateStr) {
+  return String(dateStr || "").replace(/-/g, "");
+}
+
+function addOneDayIcs(dateStr) {
+  const parts = String(dateStr || "").split('-').map(Number);
+  if (parts.length !== 3) return formatIcsDateOnly(dateStr);
+  const d = new Date(parts[0], parts[1] - 1, parts[2] + 1);
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function exportSubscriptionsToCalendar(singleSubId = null) {
+  const subs = singleSubId
+    ? state.subscriptions.filter(s => s.id === singleSubId)
+    : state.subscriptions.filter(s => s.active !== false && s.date);
+
+  if (subs.length === 0) {
+    showCopyNotification("Нет активных подписок для добавления в Календарь");
+    return;
+  }
+
+  const dtStamp = new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
+  const events = subs.map(sub => {
+    const linkedCard = state.cards.find(c => c.id === sub.cardId);
+    const cardLabel = linkedCard ? linkedCard.name : "Не указана";
+    const start = formatIcsDateOnly(sub.date);
+    const end = addOneDayIcs(sub.date);
+    const rrule = sub.period === "yearly" ? "FREQ=YEARLY" : "FREQ=MONTHLY";
+    const summary = escapeIcsText(`Оплата: ${sub.name} (${Number(sub.cost).toLocaleString('ru-RU')} ₽)`);
+    const desc = escapeIcsText(`Подписка: ${sub.name}\\nСумма: ${sub.cost} ₽\\nКарта: ${cardLabel}`);
+    const uid = `sub-${sub.id}@my-cashback.local`;
+
+    return [
+      "BEGIN:VEVENT",
+      `UID:${uid}`,
+      `DTSTAMP:${dtStamp}`,
+      `DTSTART;VALUE=DATE:${start}`,
+      `DTEND;VALUE=DATE:${end}`,
+      `RRULE:${rrule}`,
+      `SUMMARY:${summary}`,
+      `DESCRIPTION:${desc}`,
+      "BEGIN:VALARM",
+      "ACTION:DISPLAY",
+      `DESCRIPTION:${escapeIcsText(`Завтра списание: ${sub.name} — ${sub.cost} ₽`)}`,
+      "TRIGGER:-PT14H",
+      "END:VALARM",
+      "BEGIN:VALARM",
+      "ACTION:DISPLAY",
+      `DESCRIPTION:${escapeIcsText(`Сегодня списание: ${sub.name} — ${sub.cost} ₽`)}`,
+      "TRIGGER:PT10H",
+      "END:VALARM",
+      "END:VEVENT"
+    ].join("\r\n");
+  }).join("\r\n");
+
+  const icsContent = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//My Cashback//Subscriptions Reminders//RU",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    "X-WR-CALNAME:Подписки",
+    events,
+    "END:VCALENDAR"
+  ].join("\r\n");
+
+  const blob = new Blob([icsContent], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = singleSubId ? `podpiska-${singleSubId}.ics` : "podpiski-napominaniya.ics";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+  showCopyNotification(
+    singleSubId
+      ? "Файл .ics создан — откройте его, чтобы добавить в Календарь"
+      : `Подготовлено напоминаний: ${subs.length}. Откройте файл для добавления в Календарь`
+  );
+}
+
+function checkAndNotifyUpcomingSubscriptions(forceShow = false) {
+  const enabled = localStorage.getItem("sub_local_notifs") === "true";
+  if (!enabled && !forceShow) return;
+
+  const due = getUpcomingSubscriptions(3);
+  if (due.length === 0) return;
+
+  const todayKey = new Date().toISOString().split("T")[0];
+  if (!forceShow && localStorage.getItem("sub_notif_last_date") === todayKey) {
+    return;
+  }
+
+  const lines = due.slice(0, 3).map(({ sub, diffDays }) => {
+    const when = diffDays < 0 ? "просрочено" : diffDays === 0 ? "сегодня" : diffDays === 1 ? "завтра" : `через ${diffDays} дн.`;
+    return `${sub.name} (${sub.cost} ₽ — ${when})`;
+  });
+  const bodyText = lines.join(", ") + (due.length > 3 ? ` и ещё ${due.length - 3}` : "");
+
+  localStorage.setItem("sub_notif_last_date", todayKey);
+
+  if ("Notification" in window && Notification.permission === "granted") {
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.ready.then(reg => {
+        if (reg && reg.showNotification) {
+          reg.showNotification("Ближайшие оплаты подписок", {
+            body: bodyText,
+            icon: "./icon.svg",
+            badge: "./icon.svg",
+            tag: "subs-reminder"
+          });
+        }
+      }).catch(() => {});
+    } else {
+      try {
+        new Notification("Ближайшие оплаты подписок", { body: bodyText, icon: "./icon.svg" });
+      } catch (e) {}
+    }
+  } else {
+    showCopyNotification(`Напоминание: ${bodyText}`);
+  }
+}
+
+function initNotificationSettingsUI() {
+  const toggle = document.getElementById("toggle-local-notifs");
+  if (!toggle) return;
+
+  toggle.checked = localStorage.getItem("sub_local_notifs") === "true";
+  toggle.onchange = async () => {
+    if (toggle.checked) {
+      if ("Notification" in window && Notification.permission === "default") {
+        try {
+          await Notification.requestPermission();
+        } catch (e) {}
+      }
+      localStorage.setItem("sub_local_notifs", "true");
+      localStorage.removeItem("sub_notif_last_date");
+      showCopyNotification("Уведомления о подписках включены");
+      checkAndNotifyUpcomingSubscriptions(true);
+    } else {
+      localStorage.setItem("sub_local_notifs", "false");
+      showCopyNotification("Уведомления отключены");
+    }
+  };
+
+  const exportBarBtn = document.getElementById("btn-export-subs-ics");
+  if (exportBarBtn) exportBarBtn.onclick = () => exportSubscriptionsToCalendar();
+
+  const exportSettingsBtn = document.getElementById("btn-settings-export-ics");
+  if (exportSettingsBtn) exportSettingsBtn.onclick = () => exportSubscriptionsToCalendar();
+
+  const notifShortcutBtn = document.getElementById("btn-sub-notif-toggle");
+  if (notifShortcutBtn) {
+    notifShortcutBtn.onclick = () => openModal("settings-modal");
+  }
+}
+
+// -------------------------------------------------------------
+// Вспомогательный iPhone-безопасный выбор месяца (select + stepper)
+// -------------------------------------------------------------
+const RU_MONTH_NAMES_FULL = [
+  "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+  "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"
+];
+const RU_MONTH_NAMES_SHORT = [
+  "Янв", "Фев", "Мар", "Апр", "Май", "Июн",
+  "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"
+];
+
+function getMonthKeyFromDate(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatMonthKeyFull(monthKey) {
+  if (!monthKey || !monthKey.includes("-")) return monthKey || "";
+  const [y, m] = monthKey.split("-").map(Number);
+  return `${RU_MONTH_NAMES_FULL[m - 1] || m} ${y}`;
+}
+
+function shiftMonthKey(monthKey, deltaMonths) {
+  const parts = (monthKey || "").split("-").map(Number);
+  const now = new Date();
+  const y = parts.length === 2 ? parts[0] : now.getFullYear();
+  const m = parts.length === 2 ? parts[1] - 1 : now.getMonth();
+  const next = new Date(y, m + deltaMonths, 1);
+  return getMonthKeyFromDate(next);
+}
+
+function initMonthStepper({ monthSelectId, yearSelectId, hiddenInputId, prevBtnId, nextBtnId, onChange }) {
+  const monthSel = document.getElementById(monthSelectId);
+  const yearSel = document.getElementById(yearSelectId);
+  const hiddenInp = document.getElementById(hiddenInputId);
+  const prevBtn = document.getElementById(prevBtnId);
+  const nextBtn = document.getElementById(nextBtnId);
+  if (!monthSel || !yearSel || !hiddenInp) return;
+
+  if (monthSel.options.length === 0) {
+    RU_MONTH_NAMES_FULL.forEach((name, idx) => {
+      const opt = document.createElement("option");
+      opt.value = String(idx + 1).padStart(2, "0");
+      opt.textContent = name;
+      monthSel.appendChild(opt);
+    });
+  }
+
+  if (yearSel.options.length === 0) {
+    const curYear = new Date().getFullYear();
+    for (let y = curYear - 3; y <= curYear + 2; y++) {
+      const opt = document.createElement("option");
+      opt.value = String(y);
+      opt.textContent = String(y);
+      yearSel.appendChild(opt);
+    }
+  }
+
+  const syncFromSelects = () => {
+    const val = `${yearSel.value}-${monthSel.value}`;
+    hiddenInp.value = val;
+    if (typeof onChange === "function") onChange(val);
+  };
+
+  monthSel.onchange = syncFromSelects;
+  yearSel.onchange = syncFromSelects;
+
+  if (prevBtn) {
+    prevBtn.onclick = () => {
+      const nextKey = shiftMonthKey(hiddenInp.value, -1);
+      setMonthStepperValue({ monthSelectId, yearSelectId, hiddenInputId }, nextKey);
+      if (typeof onChange === "function") onChange(nextKey);
+    };
+  }
+
+  if (nextBtn) {
+    nextBtn.onclick = () => {
+      const nextKey = shiftMonthKey(hiddenInp.value, 1);
+      setMonthStepperValue({ monthSelectId, yearSelectId, hiddenInputId }, nextKey);
+      if (typeof onChange === "function") onChange(nextKey);
+    };
+  }
+}
+
+function setMonthStepperValue({ monthSelectId, yearSelectId, hiddenInputId }, monthKey) {
+  const monthSel = document.getElementById(monthSelectId);
+  const yearSel = document.getElementById(yearSelectId);
+  const hiddenInp = document.getElementById(hiddenInputId);
+  if (!monthSel || !yearSel || !hiddenInp || !monthKey) return;
+
+  const [yStr, mStr] = monthKey.split("-");
+  if (!yStr || !mStr) return;
+
+  // Если нужного года нет в списке — добавляем
+  if (!Array.from(yearSel.options).some(o => o.value === yStr)) {
+    const opt = document.createElement("option");
+    opt.value = yStr;
+    opt.textContent = yStr;
+    yearSel.appendChild(opt);
+  }
+
+  yearSel.value = yStr;
+  monthSel.value = mStr.padStart(2, "0");
+  hiddenInp.value = `${yStr}-${mStr.padStart(2, "0")}`;
+}
+
+// -------------------------------------------------------------
 // Аналитика, История кешбэка и Учёт вкладов
 // -------------------------------------------------------------
+
+// Обновление визуального выделения быстрых пиллов в модалке "Завершить месяц"
+function syncCloseMonthQuickPills(selectedMonthKey) {
+  const prevBtn = document.getElementById("btn-close-month-prev");
+  const currBtn = document.getElementById("btn-close-month-curr");
+  const confirmBtn = document.getElementById("btn-confirm-close-month");
+
+  if (prevBtn) prevBtn.classList.toggle("active", prevBtn.dataset.monthKey === selectedMonthKey);
+  if (currBtn) currBtn.classList.toggle("active", currBtn.dataset.monthKey === selectedMonthKey);
+  if (confirmBtn && selectedMonthKey) {
+    confirmBtn.textContent = `Зафиксировать за ${formatMonthKeyFull(selectedMonthKey)}`;
+  }
+}
 
 // Открытие модалки завершения месяца
 function openCloseMonthModal() {
   const summaryContainer = document.getElementById("close-month-cards-summary");
   if (!summaryContainer) return;
+
+  const now = new Date();
+  const currMonthKey = getMonthKeyFromDate(now);
+  const prevMonthKey = getMonthKeyFromDate(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+
+  // Умный выбор месяца: если сейчас 1–15 число и прошлый месяц ещё не записан, выбираем прошлый месяц
+  const prevExists = Array.isArray(state.cashbackHistory) &&
+    state.cashbackHistory.some(h => h.monthKey === prevMonthKey && Number(h.totalCashback) > 0);
+  const defaultMonthKey = (now.getDate() <= 15 && !prevExists) ? prevMonthKey : currMonthKey;
+
+  initMonthStepper({
+    monthSelectId: "close-month-select",
+    yearSelectId: "close-year-select",
+    hiddenInputId: "close-month-key",
+    prevBtnId: "close-month-step-prev",
+    nextBtnId: "close-month-step-next",
+    onChange: (mk) => syncCloseMonthQuickPills(mk)
+  });
+
+  setMonthStepperValue(
+    { monthSelectId: "close-month-select", yearSelectId: "close-year-select", hiddenInputId: "close-month-key" },
+    defaultMonthKey
+  );
+
+  const prevBtn = document.getElementById("btn-close-month-prev");
+  const currBtn = document.getElementById("btn-close-month-curr");
+  const hintEl = document.getElementById("close-month-smart-hint");
+
+  if (prevBtn) {
+    prevBtn.dataset.monthKey = prevMonthKey;
+    prevBtn.textContent = formatMonthKeyFull(prevMonthKey);
+    prevBtn.onclick = () => {
+      setMonthStepperValue(
+        { monthSelectId: "close-month-select", yearSelectId: "close-year-select", hiddenInputId: "close-month-key" },
+        prevMonthKey
+      );
+      syncCloseMonthQuickPills(prevMonthKey);
+    };
+  }
+
+  if (currBtn) {
+    currBtn.dataset.monthKey = currMonthKey;
+    currBtn.textContent = formatMonthKeyFull(currMonthKey);
+    currBtn.onclick = () => {
+      setMonthStepperValue(
+        { monthSelectId: "close-month-select", yearSelectId: "close-year-select", hiddenInputId: "close-month-key" },
+        currMonthKey
+      );
+      syncCloseMonthQuickPills(currMonthKey);
+    };
+  }
+
+  if (hintEl) {
+    if (defaultMonthKey === prevMonthKey) {
+      hintEl.textContent = `Начало месяца — по умолчанию выбран прошлый месяц (${formatMonthKeyFull(prevMonthKey)}).`;
+      hintEl.style.display = "block";
+    } else {
+      hintEl.style.display = "none";
+    }
+  }
+
+  syncCloseMonthQuickPills(defaultMonthKey);
 
   const totalCashback = state.cards.reduce((sum, c) => sum + (Number(c.accumulated) || 0), 0);
   
@@ -2660,38 +3101,66 @@ function openCloseMonthModal() {
   openModal("close-month-modal");
 }
 
-// Завершение текущего месяца и сохранение итогов
+// Завершение выбранного месяца и сохранение итогов
 function confirmCloseMonth() {
-  const monthNames = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
-  const now = new Date();
-  const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const label = `${monthNames[now.getMonth()]} ${now.getFullYear()}`;
+  const monthKey = document.getElementById("close-month-key")?.value || getMonthKeyFromDate(new Date());
+  const label = formatMonthKeyFull(monthKey);
 
   let totalCashback = 0;
   const byCard = {};
+  const bankMap = {};
   
   state.cards.forEach(c => {
     const amt = Number(c.accumulated) || 0;
+    if (amt > 0) {
+      const normBank = normalizeBankName(c.bank || c.name);
+      bankMap[normBank] = (bankMap[normBank] || 0) + amt;
+    }
     byCard[c.id] = { name: c.name, bank: c.bank, amount: amt };
     totalCashback += amt;
     c.accumulated = 0; // Сброс накопительного кешбэка по карте для нового месяца
   });
 
+  const byBank = Object.entries(bankMap).map(([bank, amount]) => ({ bank, amount }));
+
   const existingIdx = state.cashbackHistory.findIndex(h => h.monthKey === monthKey);
   if (existingIdx >= 0) {
-    state.cashbackHistory[existingIdx].totalCashback += totalCashback;
-    state.cashbackHistory[existingIdx].byCard = { ...state.cashbackHistory[existingIdx].byCard, ...byCard };
-    state.cashbackHistory[existingIdx].timestamp = Date.now();
+    const existing = state.cashbackHistory[existingIdx];
+    const mergedBanks = {};
+    if (Array.isArray(existing.byBank) && existing.byBank.length > 0) {
+      existing.byBank.forEach(b => {
+        const k = normalizeBankName(b.bank);
+        mergedBanks[k] = (mergedBanks[k] || 0) + (Number(b.amount) || 0);
+      });
+    } else if (existing.byCard) {
+      Object.values(existing.byCard).forEach(c => {
+        if (c && Number(c.amount) > 0) {
+          const k = normalizeBankName(c.bank || c.name);
+          mergedBanks[k] = (mergedBanks[k] || 0) + Number(c.amount);
+        }
+      });
+    }
+    Object.entries(bankMap).forEach(([k, amt]) => {
+      mergedBanks[k] = (mergedBanks[k] || 0) + amt;
+    });
+
+    existing.totalCashback = (Number(existing.totalCashback) || 0) + totalCashback;
+    existing.byBank = Object.entries(mergedBanks).map(([bank, amount]) => ({ bank, amount }));
+    existing.byCard = { ...(existing.byCard || {}), ...byCard };
+    existing.timestamp = Date.now();
   } else {
     state.cashbackHistory.unshift({
       id: Date.now().toString(),
       monthKey,
       label,
       totalCashback,
+      byBank,
       byCard,
       timestamp: Date.now()
     });
   }
+
+  state.cashbackHistory.sort((a, b) => (b.monthKey || "").localeCompare(a.monthKey || ""));
 
   saveState("cashback_history", JSON.stringify(state.cashbackHistory));
   saveState("cashback_cards", JSON.stringify(state.cards));
@@ -2700,6 +3169,7 @@ function confirmCloseMonth() {
   renderCards();
   updateMonthTitle();
   renderAnalytics();
+  showCopyNotification(`Кешбэк за ${label} зафиксирован (+${totalCashback.toLocaleString('ru-RU')} ₽)`);
 }
 
 // Открытие модалки добавления/редактирования вклада
@@ -2820,26 +3290,33 @@ function openDepositActionModal(depositId, mode = "payout", targetMonthKey = nul
   const payoutFields = document.getElementById("deposit-action-payout-fields");
   const balanceFields = document.getElementById("deposit-action-balance-fields");
   const deletePayoutBtn = document.getElementById("btn-delete-deposit-payout");
-  const monthInput = document.getElementById("deposit-action-month");
 
   const now = new Date();
-  const currentMonthKey = targetMonthKey || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const currentMonthKey = targetMonthKey || getMonthKeyFromDate(now);
 
   if (mode === "payout") {
     if (titleEl) titleEl.textContent = `Доход — ${deposit.name}`;
     if (payoutFields) payoutFields.style.display = "block";
     if (balanceFields) balanceFields.style.display = "none";
-    if (monthInput) {
-      monthInput.required = true;
-      monthInput.value = currentMonthKey;
-      monthInput.onchange = updateDepositPayoutModalState;
-    }
+
+    initMonthStepper({
+      monthSelectId: "deposit-action-month-select",
+      yearSelectId: "deposit-action-year-select",
+      hiddenInputId: "deposit-action-month",
+      prevBtnId: "deposit-month-step-prev",
+      nextBtnId: "deposit-month-step-next",
+      onChange: () => updateDepositPayoutModalState()
+    });
+    setMonthStepperValue(
+      { monthSelectId: "deposit-action-month-select", yearSelectId: "deposit-action-year-select", hiddenInputId: "deposit-action-month" },
+      currentMonthKey
+    );
+
     updateDepositPayoutModalState();
   } else {
     if (titleEl) titleEl.textContent = `Баланс — ${deposit.name}`;
     if (payoutFields) payoutFields.style.display = "none";
     if (balanceFields) balanceFields.style.display = "block";
-    if (monthInput) monthInput.required = false;
     if (deletePayoutBtn) deletePayoutBtn.style.display = "none";
 
     document.getElementById("deposit-new-balance").value = deposit.amount || 0;
@@ -2944,122 +3421,381 @@ function saveDepositAction(e) {
   renderAnalytics();
 }
 
-// Главная функция рендеринга аналитики
-function renderAnalytics() {
-  const period = state.analyticsPeriod || "3months";
-  const now = new Date();
-  
-  // Генерация ключевых месяцев в зависимости от периода
-  const monthKeys = [];
-  let monthsCount = 3;
-  if (period === "2months") monthsCount = 2;
-  else if (period === "3months") monthsCount = 3;
-  else if (period === "4months") monthsCount = 4;
-  else if (period === "5months") monthsCount = 5;
-  else if (period === "6months") monthsCount = 6;
-  else if (period === "year") monthsCount = 12;
-  else if (period === "all") monthsCount = 12;
+// Переключение внутренних подвкладок экрана Аналитики (Обзор / Вклады / История)
+function switchAnalyticsSubTab(subTab) {
+  const validTabs = ["overview", "deposits", "history"];
+  const target = validTabs.includes(subTab) ? subTab : "overview";
+  state.analyticsSubTab = target;
 
-  for (let i = 0; i < monthsCount; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    monthKeys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+  document.querySelectorAll(".analytics-subtab").forEach(btn => {
+    btn.classList.toggle("active", btn.getAttribute("data-subtab") === target);
+  });
+
+  document.querySelectorAll(".analytics-tab-pane").forEach(pane => {
+    pane.classList.toggle("active", pane.id === `analytics-tab-${target}`);
+  });
+
+  if (target === "overview") {
+    requestAnimationFrame(() => scrollAnalyticsChartToEnd());
+  }
+}
+
+// Единый точный расчёт кешбэка и вкладов за конкретный месяц ("YYYY-MM")
+function getMonthMetrics(monthKey) {
+  const now = new Date();
+  const currentMonthKey = getMonthKeyFromDate(now);
+
+  let monthCashback = 0;
+  if (Array.isArray(state.cashbackHistory)) {
+    state.cashbackHistory.forEach(h => {
+      if (h.monthKey === monthKey) {
+        monthCashback += Number(h.totalCashback) || 0;
+      }
+    });
+  }
+  if (monthKey === currentMonthKey && Array.isArray(state.cards)) {
+    monthCashback += state.cards.reduce((sum, c) => sum + (Number(c.accumulated) || 0), 0);
   }
 
-  const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  let monthDeposits = 0;
+  if (Array.isArray(state.deposits)) {
+    state.deposits.forEach(dep => {
+      let foundPayout = false;
+      if (Array.isArray(dep.history)) {
+        dep.history.forEach(h => {
+          if (h.monthKey === monthKey) {
+            monthDeposits += Number(h.amount) || 0;
+            foundPayout = true;
+          }
+        });
+      }
+      if (!dep.archived && monthKey === currentMonthKey && !foundPayout && dep.amount > 0 && dep.rate > 0) {
+        monthDeposits += Math.round((dep.amount * (dep.rate / 100)) / 12);
+      }
+    });
+  }
 
-  // Расчёт кешбэка за выбранный период
-  let totalCashback = 0;
-  state.cashbackHistory.forEach(h => {
-    if (period === "all" || monthKeys.includes(h.monthKey)) {
-      totalCashback += Number(h.totalCashback) || 0;
+  return {
+    monthKey,
+    monthCashback,
+    monthDeposits,
+    monthTotal: monthCashback + monthDeposits
+  };
+}
+
+// Прокрутка горизонтального графика вправо (к свежим месяцам)
+function scrollAnalyticsChartToEnd() {
+  const scrollEl = document.getElementById("analytics-chart-scroll");
+  if (!scrollEl) return;
+
+  if (state.selectedChartMonthKey) {
+    const selectedEl = scrollEl.querySelector(`.chart-bar-group[data-month-key="${state.selectedChartMonthKey}"]`);
+    if (selectedEl && selectedEl.scrollIntoView) {
+      selectedEl.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+      return;
+    }
+  }
+  scrollEl.scrollLeft = scrollEl.scrollWidth;
+}
+
+// Отрисовка нижнего блока инсайтов на дашборде (среднее/мес + сравнение с подписками)
+function renderDashboardInsights({ totalIncome, activeMonthsCount, isSingleMonth }) {
+  const insightsEl = document.getElementById("analytics-dashboard-insights");
+  if (!insightsEl) return;
+
+  const monthlySubs = getMonthlySubscriptionsSpend();
+  const rows = [];
+
+  const monthlyEquivalent = isSingleMonth
+    ? totalIncome
+    : Math.round(totalIncome / Math.max(1, activeMonthsCount));
+
+  if (!isSingleMonth && totalIncome > 0) {
+    rows.push(`
+      <div class="insight-row">
+        <span class="insight-label">В среднем в месяц${activeMonthsCount > 1 ? ` (за ${activeMonthsCount} мес.)` : ''}</span>
+        <span class="insight-val">~${monthlyEquivalent.toLocaleString('ru-RU')} ₽/мес</span>
+      </div>
+    `);
+  }
+
+  if (monthlySubs > 0) {
+    const diff = monthlyEquivalent - monthlySubs;
+    const pct = Math.round((monthlyEquivalent / monthlySubs) * 100);
+    const isPos = diff >= 0;
+    const diffText = isPos
+      ? `+${diff.toLocaleString('ru-RU')} ₽`
+      : `−${Math.abs(diff).toLocaleString('ru-RU')} ₽`;
+    rows.push(`
+      <div class="insight-row">
+        <span class="insight-label">После подписок (${monthlySubs.toLocaleString('ru-RU')} ₽/мес)</span>
+        <span class="insight-val">
+          ${diffText}
+          <span class="insight-badge ${isPos ? 'positive' : 'negative'}">${pct}%</span>
+        </span>
+      </div>
+    `);
+  }
+
+  if (rows.length > 0) {
+    insightsEl.innerHTML = rows.join("");
+    insightsEl.style.display = "flex";
+  } else {
+    insightsEl.style.display = "none";
+  }
+}
+
+// Баннер быстрого заполнения прошлого месяца, если он пустой
+function updateMissingPrevMonthBanner() {
+  const banner = document.getElementById("missing-prev-month-banner");
+  const labelEl = document.getElementById("missing-prev-month-label");
+  const actionBtn = document.getElementById("btn-fill-prev-month");
+  if (!banner || !labelEl || !actionBtn) return;
+
+  const now = new Date();
+  const prevMonthKey = getMonthKeyFromDate(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+  const hasPrevCashback = Array.isArray(state.cashbackHistory) &&
+    state.cashbackHistory.some(h => h.monthKey === prevMonthKey && Number(h.totalCashback) > 0);
+
+  if (!hasPrevCashback) {
+    labelEl.textContent = `Кешбэк за ${formatMonthKeyFull(prevMonthKey)} ещё не внесён`;
+    actionBtn.onclick = () => openHistoryEntryModal(null, prevMonthKey);
+    banner.style.display = "flex";
+  } else {
+    banner.style.display = "none";
+  }
+}
+
+// Сводка по вкладам на подвкладке "Вклады"
+function renderDepositsSummary() {
+  const card = document.getElementById("deposits-summary-card");
+  if (!card) return;
+
+  const activeDeposits = (state.deposits || []).filter(d => !d.archived);
+  if (activeDeposits.length === 0) {
+    card.style.display = "none";
+    return;
+  }
+
+  const now = new Date();
+  const currentMonthKey = getMonthKeyFromDate(now);
+  const currMonthShort = RU_MONTH_NAMES_SHORT[now.getMonth()];
+
+  let totalBalance = 0;
+  let weightedRateSum = 0;
+  let currMonthDepositIncome = 0;
+
+  activeDeposits.forEach(d => {
+    const amt = Number(d.amount) || 0;
+    const rate = Number(d.rate) || 0;
+    totalBalance += amt;
+    weightedRateSum += amt * rate;
+
+    const currentPayout = Array.isArray(d.history) ? d.history.find(h => h.monthKey === currentMonthKey) : null;
+    if (currentPayout) {
+      currMonthDepositIncome += Number(currentPayout.amount) || 0;
+    } else if (amt > 0 && rate > 0) {
+      currMonthDepositIncome += Math.round((amt * (rate / 100)) / 12);
     }
   });
 
-  // Добавляем текущий накопленный кешбэк по картам, если месяц включен в период
-  const currentCardsAccumulated = state.cards.reduce((sum, c) => sum + (Number(c.accumulated) || 0), 0);
-  if (period === "all" || monthKeys.includes(currentMonthKey)) {
-    totalCashback += currentCardsAccumulated;
+  const avgRate = totalBalance > 0 ? (weightedRateSum / totalBalance) : 0;
+
+  card.style.display = "grid";
+  card.innerHTML = `
+    <div class="deposits-summary-main">
+      <span class="deposits-summary-label">Общий капитал на счетах</span>
+      <span class="deposits-summary-val">${totalBalance.toLocaleString('ru-RU')} ₽</span>
+    </div>
+    <div>
+      <span class="deposits-summary-label">Средняя ставка</span>
+      <span class="deposits-summary-subval">${avgRate.toFixed(1)}% годовых</span>
+    </div>
+    <div>
+      <span class="deposits-summary-label">Доход (${currMonthShort})</span>
+      <span class="deposits-summary-subval">+${currMonthDepositIncome.toLocaleString('ru-RU')} ₽</span>
+    </div>
+  `;
+}
+
+// Синхронизация визуального выделения кнопок периода
+function syncPeriodButtonsUI() {
+  const validPeriods = ["3months", "6months", "year", "all"];
+  if (!validPeriods.includes(state.analyticsPeriod)) {
+    state.analyticsPeriod = "3months";
   }
 
-  // Расчёт выплат по вкладам
-  let totalDeposits = 0;
-  state.deposits.forEach(dep => {
-    if (Array.isArray(dep.history)) {
-      dep.history.forEach(h => {
-        if (period === "all" || monthKeys.includes(h.monthKey)) {
-          totalDeposits += Number(h.amount) || 0;
-        }
-      });
-    }
-    // Если выплат в истории ещё нет, но счёт/вклад активен, прибавляем расчётный прогноз для текущего месяца
-    if (!dep.archived && dep.amount > 0 && dep.rate > 0) {
-      const hasHistoryCurrentMonth = dep.history && dep.history.some(h => h.monthKey === currentMonthKey);
-      if (!hasHistoryCurrentMonth && (period === "all" || monthKeys.includes(currentMonthKey))) {
-        totalDeposits += Math.round((dep.amount * (dep.rate / 100)) / 12);
+  document.querySelectorAll(".period-btn").forEach(btn => {
+    const isActive = !state.selectedChartMonthKey && btn.getAttribute("data-period") === state.analyticsPeriod;
+    btn.classList.toggle("active", isActive);
+  });
+}
+
+// Главная функция рендеринга аналитики
+function renderAnalytics() {
+  const validPeriods = ["3months", "6months", "year", "all"];
+  if (!validPeriods.includes(state.analyticsPeriod)) {
+    state.analyticsPeriod = "3months";
+  }
+
+  switchAnalyticsSubTab(state.analyticsSubTab || "overview");
+  syncPeriodButtonsUI();
+  updateMissingPrevMonthBanner();
+
+  // Собираем список ключей месяцев для графика и вычислений
+  renderAnalyticsChart();
+
+  if (state.selectedChartMonthKey) {
+    // Отображаем выбранный на графике отдельный месяц
+    applySelectedChartMonthView(state.selectedChartMonthKey);
+  } else {
+    // Отображаем агрегированные данные за выбранный период
+    applyPeriodAnalyticsView(state.analyticsPeriod);
+  }
+
+  // Рендеринг сводки и списка вкладов
+  renderDepositsSummary();
+  renderDepositsList();
+
+  // Рендеринг компактной истории кешбэка
+  renderCashbackHistoryList();
+}
+
+// Отображение сводки и банков за выбранный период (3 мес / 6 мес / Год / Всё)
+function applyPeriodAnalyticsView(period) {
+  const now = new Date();
+  const currentMonthKey = getMonthKeyFromDate(now);
+
+  let monthKeys = [];
+  if (period === "all") {
+    const allKeysSet = new Set([currentMonthKey]);
+    (state.cashbackHistory || []).forEach(h => { if (h.monthKey) allKeysSet.add(h.monthKey); });
+    (state.deposits || []).forEach(dep => {
+      if (Array.isArray(dep.history)) {
+        dep.history.forEach(h => { if (h.monthKey) allKeysSet.add(h.monthKey); });
       }
+    });
+    monthKeys = Array.from(allKeysSet).sort();
+  } else {
+    const monthsCount = period === "6months" ? 6 : period === "year" ? 12 : 3;
+    for (let i = 0; i < monthsCount; i++) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      monthKeys.push(getMonthKeyFromDate(d));
     }
+  }
+
+  let totalCashback = 0;
+  let totalDeposits = 0;
+  let activeMonthsCount = 0;
+
+  monthKeys.forEach(mk => {
+    const m = getMonthMetrics(mk);
+    totalCashback += m.monthCashback;
+    totalDeposits += m.monthDeposits;
+    if (m.monthTotal > 0) activeMonthsCount++;
   });
 
   const totalIncome = totalCashback + totalDeposits;
 
-  // Обновление цифр на дашборде
   const totalIncomeEl = document.getElementById("analytics-total-income");
   const cashbackTotalEl = document.getElementById("analytics-cashback-total");
   const depositsTotalEl = document.getElementById("analytics-deposits-total");
   const periodLabelEl = document.getElementById("analytics-period-label");
+  const editMonthBtn = document.getElementById("btn-edit-selected-month");
+  const banksSubEl = document.getElementById("banks-breakdown-subtitle");
+  const chartHintEl = document.getElementById("analytics-chart-hint");
 
   if (totalIncomeEl) totalIncomeEl.textContent = `${totalIncome.toLocaleString('ru-RU')} ₽`;
   if (cashbackTotalEl) cashbackTotalEl.textContent = `${totalCashback.toLocaleString('ru-RU')} ₽`;
   if (depositsTotalEl) depositsTotalEl.textContent = `${totalDeposits.toLocaleString('ru-RU')} ₽`;
 
-  if (periodLabelEl) {
-    const periodTextMap = {
-      "2months": "За последние 2 месяца",
-      "3months": "За последние 3 месяца",
-      "4months": "За последние 4 месяца",
-      "5months": "За последние 5 месяцев",
-      "6months": "За последние 6 месяцев",
-      "year": "За последний год",
-      "all": "За всё время учёта"
-    };
-    periodLabelEl.textContent = periodTextMap[period] || "За выбранный период";
-  }
+  const periodTextMap = {
+    "3months": "За последние 3 месяца",
+    "6months": "За последние 6 месяцев",
+    "year": "За последний год",
+    "all": "За всё время учёта"
+  };
+  const shortPeriodMap = {
+    "3months": "3 мес",
+    "6months": "6 мес",
+    "year": "Год",
+    "all": "Всё время"
+  };
 
-  // Рендеринг динамического графика
-  renderAnalyticsChart();
+  if (periodLabelEl) periodLabelEl.textContent = periodTextMap[period] || "За выбранный период";
+  if (editMonthBtn) editMonthBtn.style.display = "none";
+  if (banksSubEl) banksSubEl.textContent = shortPeriodMap[period] || "";
+  if (chartHintEl) chartHintEl.textContent = "Нажмите на столбец для детализации месяца";
 
-  // Рендеринг разбивки кешбэка по банкам
+  renderDashboardInsights({ totalIncome, activeMonthsCount, isSingleMonth: false });
   renderBanksBreakdown(monthKeys, period);
-
-  // Рендеринг списка вкладов
-  renderDepositsList();
-
-  // Рендеринг истории кешбэка
-  renderCashbackHistoryList();
 }
 
-// Отрисовка столбчатой диаграммы доходов
+// Отображение сводки и банков за конкретный выбранный столбец графика
+function applySelectedChartMonthView(monthKey) {
+  const m = getMonthMetrics(monthKey);
+  const fullLabel = formatMonthKeyFull(monthKey);
+
+  const totalIncomeEl = document.getElementById("analytics-total-income");
+  const cashbackTotalEl = document.getElementById("analytics-cashback-total");
+  const depositsTotalEl = document.getElementById("analytics-deposits-total");
+  const periodLabelEl = document.getElementById("analytics-period-label");
+  const editMonthBtn = document.getElementById("btn-edit-selected-month");
+  const banksSubEl = document.getElementById("banks-breakdown-subtitle");
+  const chartHintEl = document.getElementById("analytics-chart-hint");
+
+  if (totalIncomeEl) totalIncomeEl.textContent = `${m.monthTotal.toLocaleString('ru-RU')} ₽`;
+  if (cashbackTotalEl) cashbackTotalEl.textContent = `${m.monthCashback.toLocaleString('ru-RU')} ₽`;
+  if (depositsTotalEl) depositsTotalEl.textContent = `${m.monthDeposits.toLocaleString('ru-RU')} ₽`;
+  if (periodLabelEl) periodLabelEl.textContent = `За ${fullLabel}`;
+  if (banksSubEl) banksSubEl.textContent = fullLabel;
+  if (chartHintEl) chartHintEl.textContent = "Нажмите ещё раз на столбец или фильтр выше, чтобы сбросить";
+
+  if (editMonthBtn) {
+    const existingEntry = (state.cashbackHistory || []).find(h => h.monthKey === monthKey);
+    editMonthBtn.textContent = existingEntry ? "✎ Изм." : "+ Внести";
+    editMonthBtn.style.display = "inline-flex";
+    editMonthBtn.onclick = () => {
+      if (existingEntry) {
+        openHistoryEntryModal(existingEntry.id);
+      } else {
+        openHistoryEntryModal(null, monthKey);
+      }
+    };
+  }
+
+  renderDashboardInsights({ totalIncome: m.monthTotal, activeMonthsCount: 1, isSingleMonth: true });
+  renderBanksBreakdown([monthKey], "selectedMonth");
+}
+
+// Отрисовка столбчатой диаграммы доходов с горизонтальным скроллом
 function renderAnalyticsChart() {
   const chartContainer = document.getElementById("analytics-chart-container");
   if (!chartContainer) return;
 
-  const monthNamesShort = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
-  const monthNamesFull = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
   const now = new Date();
 
-  // Автоматически находит самый ранний месяц из истории, чтобы отобразить его на графике (минимум 6 месяцев)
+  // Находим самый ранний месяц среди истории кешбэка и истории вкладов (минимум 6 мес., максимум 18 мес.)
   let maxHistoryOffset = 5;
+  const checkMonthKey = (mk) => {
+    if (!mk || !mk.includes("-")) return;
+    const parts = mk.split("-").map(Number);
+    if (parts.length === 2) {
+      const [y, m] = parts;
+      const offset = (now.getFullYear() - y) * 12 + (now.getMonth() - (m - 1));
+      if (offset > maxHistoryOffset) {
+        maxHistoryOffset = Math.min(17, offset);
+      }
+    }
+  };
+
   if (Array.isArray(state.cashbackHistory)) {
-    state.cashbackHistory.forEach(h => {
-      if (h.monthKey) {
-        const parts = h.monthKey.split('-').map(Number);
-        if (parts.length === 2) {
-          const [y, m] = parts;
-          const offset = (now.getFullYear() - y) * 12 + (now.getMonth() - (m - 1));
-          if (offset > maxHistoryOffset) {
-            maxHistoryOffset = Math.min(11, offset); // показываем до 12 месяцев
-          }
-        }
+    state.cashbackHistory.forEach(h => checkMonthKey(h.monthKey));
+  }
+  if (Array.isArray(state.deposits)) {
+    state.deposits.forEach(dep => {
+      if (Array.isArray(dep.history)) {
+        dep.history.forEach(h => checkMonthKey(h.monthKey));
       }
     });
   }
@@ -3069,45 +3805,20 @@ function renderAnalyticsChart() {
 
   for (let i = maxHistoryOffset; i >= 0; i--) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    const monthLabel = monthNamesShort[d.getMonth()];
-    const fullMonthLabel = `${monthNamesFull[d.getMonth()]} ${d.getFullYear()}`;
+    const monthKey = getMonthKeyFromDate(d);
+    const monthLabel = RU_MONTH_NAMES_SHORT[d.getMonth()];
+    const fullMonthLabel = `${RU_MONTH_NAMES_FULL[d.getMonth()]} ${d.getFullYear()}`;
+    const m = getMonthMetrics(monthKey);
 
-    // Кешбэк за этот месяц
-    let monthCashback = 0;
-    const historyItem = state.cashbackHistory.find(h => h.monthKey === monthKey);
-    if (historyItem) {
-      monthCashback = Number(historyItem.totalCashback) || 0;
-    } else if (i === 0) {
-      monthCashback = state.cards.reduce((sum, c) => sum + (Number(c.accumulated) || 0), 0);
-    }
-
-    // Вклады и накопительные счета за этот месяц
-    let monthDeposits = 0;
-    state.deposits.forEach(dep => {
-      let foundPayout = false;
-      if (Array.isArray(dep.history)) {
-        const payout = dep.history.find(h => h.monthKey === monthKey);
-        if (payout) {
-          monthDeposits += Number(payout.amount) || 0;
-          foundPayout = true;
-        }
-      }
-      if (!dep.archived && i === 0 && !foundPayout && dep.amount > 0 && dep.rate > 0) {
-        monthDeposits += Math.round((dep.amount * (dep.rate / 100)) / 12);
-      }
-    });
-
-    const monthTotal = monthCashback + monthDeposits;
-    if (monthTotal > maxMonthlyVal) maxMonthlyVal = monthTotal;
+    if (m.monthTotal > maxMonthlyVal) maxMonthlyVal = m.monthTotal;
 
     chartData.push({
       monthLabel,
       fullMonthLabel,
       monthKey,
-      monthCashback,
-      monthDeposits,
-      monthTotal
+      monthCashback: m.monthCashback,
+      monthDeposits: m.monthDeposits,
+      monthTotal: m.monthTotal
     });
   }
 
@@ -3117,22 +3828,33 @@ function renderAnalyticsChart() {
         Нет данных для построения графика. Завершите месяц или добавьте вклад.
       </div>
     `;
-    const popover = document.getElementById("chart-detail-popover");
-    if (popover) popover.style.display = "none";
     return;
   }
 
   const chartHtml = chartData.map((item, idx) => {
-    const cashbackPct = Math.round((item.monthCashback / maxMonthlyVal) * 100);
-    const depositPct = Math.round((item.monthDeposits / maxMonthlyVal) * 100);
-    const totalHeightPct = Math.min(100, Math.max(12, Math.round((item.monthTotal / maxMonthlyVal) * 100)));
+    const isEmpty = item.monthTotal <= 0;
+    const isSelected = state.selectedChartMonthKey === item.monthKey;
+
+    let stackHtml = `<div class="chart-bar-stack is-empty"></div>`;
+    if (!isEmpty) {
+      const totalHeightPct = Math.min(100, Math.max(14, Math.round((item.monthTotal / maxMonthlyVal) * 100)));
+      // Сегменты внутри столбика считаем строго от суммы ЭТОГО месяца (в сумме всегда 100%, без пустых шапок!)
+      const depositSharePct = Math.round((item.monthDeposits / item.monthTotal) * 100);
+      const cashbackSharePct = 100 - depositSharePct;
+
+      stackHtml = `
+        <div class="chart-bar-stack" style="height: ${totalHeightPct}%;">
+          ${item.monthDeposits > 0 ? `<div class="bar-segment-deposit" style="height: ${depositSharePct}%;" title="Вклады: ${item.monthDeposits.toLocaleString('ru-RU')} ₽"></div>` : ''}
+          ${item.monthCashback > 0 ? `<div class="bar-segment-cashback" style="height: ${cashbackSharePct}%;" title="Кешбэк: ${item.monthCashback.toLocaleString('ru-RU')} ₽"></div>` : ''}
+        </div>
+      `;
+    }
 
     return `
-      <div class="chart-bar-group" data-index="${idx}">
+      <div class="chart-bar-group ${isSelected ? 'selected' : ''}" data-index="${idx}" data-month-key="${item.monthKey}">
         <span class="chart-bar-val">${item.monthTotal > 0 ? item.monthTotal.toLocaleString('ru-RU') + '₽' : ''}</span>
-        <div class="chart-bar-stack" style="height: ${totalHeightPct}%;">
-          ${depositPct > 0 ? `<div class="bar-segment-deposit" style="height: ${depositPct}%;" title="Вклады: ${item.monthDeposits.toLocaleString('ru-RU')} ₽"></div>` : ''}
-          ${cashbackPct > 0 ? `<div class="bar-segment-cashback" style="height: ${cashbackPct}%;" title="Кешбэк: ${item.monthCashback.toLocaleString('ru-RU')} ₽"></div>` : ''}
+        <div class="chart-bar-track-area">
+          ${stackHtml}
         </div>
         <span class="chart-bar-month">${item.monthLabel}</span>
       </div>
@@ -3141,7 +3863,7 @@ function renderAnalyticsChart() {
 
   chartContainer.innerHTML = chartHtml;
 
-  // Навешиваем слушатели на столбцы графика
+  // Навешиваем слушатели на столбцы графика (повторный тап снимает выделение!)
   const barElements = chartContainer.querySelectorAll(".chart-bar-group");
   barElements.forEach(barEl => {
     barEl.onclick = () => {
@@ -3151,26 +3873,32 @@ function renderAnalyticsChart() {
       }
     };
   });
+
+  // Автопрокрутка вправо к свежим месяцам (если график уже видим)
+  requestAnimationFrame(() => scrollAnalyticsChartToEnd());
 }
 
-// Выбор конкретного месяца при тапе по столбцу графика
+// Выбор конкретного месяца при тапе по столбцу графика (снимает верхний фильтр, повторный тап — сброс)
 function selectChartMonthBar(barEl, item) {
+  // Повторный тап по уже выбранному месяцу — возвращаемся к активному периоду сверху
+  if (state.selectedChartMonthKey === item.monthKey) {
+    state.selectedChartMonthKey = null;
+    document.querySelectorAll(".chart-bar-group").forEach(el => el.classList.remove("selected"));
+    syncPeriodButtonsUI();
+    applyPeriodAnalyticsView(state.analyticsPeriod);
+    return;
+  }
+
+  state.selectedChartMonthKey = item.monthKey;
+
   document.querySelectorAll(".chart-bar-group").forEach(el => el.classList.remove("selected"));
   if (barEl) barEl.classList.add("selected");
 
-  // 1. Обновляем сводный дашборд Пассивного дохода для выбранного месяца
-  const totalIncomeEl = document.getElementById("analytics-total-income");
-  const cashbackTotalEl = document.getElementById("analytics-cashback-total");
-  const depositsTotalEl = document.getElementById("analytics-deposits-total");
-  const periodLabelEl = document.getElementById("analytics-period-label");
+  // Снимаем синее выделение со всех верхних кнопок периода
+  syncPeriodButtonsUI();
 
-  if (totalIncomeEl) totalIncomeEl.textContent = `${item.monthTotal.toLocaleString('ru-RU')} ₽`;
-  if (cashbackTotalEl) cashbackTotalEl.textContent = `${item.monthCashback.toLocaleString('ru-RU')} ₽`;
-  if (depositsTotalEl) depositsTotalEl.textContent = `${item.monthDeposits.toLocaleString('ru-RU')} ₽`;
-  if (periodLabelEl) periodLabelEl.textContent = `За ${item.fullMonthLabel}`;
-
-  // 2. Обновляем разбивку кешбэка по банкам именно для этого нажатого месяца
-  renderBanksBreakdown([item.monthKey], "selectedMonth");
+  // Обновляем дашборд и разбивку по банкам под нажатый месяц
+  applySelectedChartMonthView(item.monthKey);
 }
 
 // Отрисовка списка активных вкладов и накопительных счетов
@@ -3290,7 +4018,7 @@ function renderDepositsList() {
           </button>
           <button class="btn-deposit-action" onclick="openDepositActionModal('${d.id}', 'balance')">
             <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="16"></line><line x1="8" y1="12" x2="16" y2="12"></line></svg>
-            ± Баланс (пополнить/снять)
+            ± Баланс
           </button>
         </div>
       </div>
@@ -3300,7 +4028,44 @@ function renderDepositsList() {
   container.innerHTML = html;
 }
 
-// Отрисовка истории кешбэка по месяцах
+// Агрегация и нормализация банков внутри одной записи истории
+function getNormalizedHistoryBanks(h) {
+  const map = {};
+  if (Array.isArray(h.byBank) && h.byBank.length > 0) {
+    h.byBank.forEach(b => {
+      const amt = Number(b && b.amount) || 0;
+      if (amt > 0) {
+        const name = normalizeBankName(b.bank);
+        map[name] = (map[name] || 0) + amt;
+      }
+    });
+  } else if (h.byCard && Object.keys(h.byCard).length > 0) {
+    Object.values(h.byCard).forEach(c => {
+      const amt = Number(c && c.amount) || 0;
+      if (amt > 0) {
+        const name = normalizeBankName(c.bank || c.name);
+        map[name] = (map[name] || 0) + amt;
+      }
+    });
+  } else if (h.note && Number(h.totalCashback) > 0) {
+    const name = normalizeBankName(h.note);
+    map[name] = Number(h.totalCashback);
+  }
+  return Object.entries(map).sort((a, b) => b[1] - a[1]);
+}
+
+// Переключение раскрытия строки в компактной истории (accordion)
+function toggleHistoryItemAccordion(id) {
+  if (state.expandedHistoryIds.has(id)) {
+    state.expandedHistoryIds.delete(id);
+  } else {
+    state.expandedHistoryIds.add(id);
+  }
+  renderCashbackHistoryList();
+}
+window.toggleHistoryItemAccordion = toggleHistoryItemAccordion;
+
+// Отрисовка компактной истории кешбэка по месяцам (accordion + показ первых 4)
 function renderCashbackHistoryList() {
   const container = document.getElementById("cashback-history-container");
   if (!container) return;
@@ -3314,35 +4079,59 @@ function renderCashbackHistoryList() {
     return;
   }
 
-  const html = state.cashbackHistory.map(h => {
-    let cardsPills = '';
-    if (h.byCard && Object.keys(h.byCard).length > 0) {
-      cardsPills = Object.values(h.byCard)
-        .filter(c => c && c.amount > 0)
-        .map(c => {
-          const displayName = (c.bank && c.name && c.bank !== c.name) ? `${c.bank} ${c.name}` : (c.bank || c.name || "Карта");
-          return `<span class="history-card-pill">${displayName}: ${c.amount.toLocaleString('ru-RU')} ₽</span>`;
-        })
-        .join('');
-    } else if (h.note) {
-      cardsPills = `<span class="history-card-pill">${h.note}</span>`;
-    }
+  const sortedHistory = [...state.cashbackHistory].sort((a, b) => (b.monthKey || "").localeCompare(a.monthKey || ""));
+  const COLLAPSED_LIMIT = 4;
+  const visibleItems = state.historyShowAll ? sortedHistory : sortedHistory.slice(0, COLLAPSED_LIMIT);
+
+  let html = visibleItems.map(h => {
+    const isExpanded = state.expandedHistoryIds.has(h.id);
+    const normalizedBanks = getNormalizedHistoryBanks(h);
+    const pillsHtml = normalizedBanks
+      .map(([bName, amt]) => `<span class="history-card-pill">${escapeHtml(bName)}: ${amt.toLocaleString('ru-RU')} ₽</span>`)
+      .join('');
 
     return `
-      <div class="history-item" style="cursor: pointer;" onclick="openHistoryEntryModal('${h.id}')" title="Нажмите для редактирования">
-        <div class="history-item-header">
-          <span class="history-item-month">${h.label}</span>
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <span class="history-item-total">+${Number(h.totalCashback).toLocaleString('ru-RU')} ₽</span>
-            <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" style="color: var(--text-secondary);"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+      <div class="history-item ${isExpanded ? 'expanded' : ''}">
+        <div class="history-item-header" onclick="toggleHistoryItemAccordion('${h.id}')">
+          <span class="history-item-month">${escapeHtml(h.label || formatMonthKeyFull(h.monthKey))}</span>
+          <div class="history-item-right">
+            <span class="history-item-total">+${Number(h.totalCashback || 0).toLocaleString('ru-RU')} ₽</span>
+            <span class="history-chevron">
+              <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.2" fill="none"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </span>
           </div>
         </div>
-        ${cardsPills ? `<div class="history-item-cards">${cardsPills}</div>` : ''}
+        <div class="history-item-body">
+          ${pillsHtml ? `<div class="history-item-cards">${pillsHtml}</div>` : '<div style="font-size: 12px; color: var(--text-secondary); margin-top: 8px;">Без разбивки по банкам</div>'}
+          <div class="history-item-footer">
+            <button type="button" class="btn-history-edit" onclick="event.stopPropagation(); openHistoryEntryModal('${h.id}')">
+              <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2.2" fill="none"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+              Редактировать
+            </button>
+          </div>
+        </div>
       </div>
     `;
   }).join('');
 
+  if (sortedHistory.length > COLLAPSED_LIMIT) {
+    const toggleLabel = state.historyShowAll
+      ? "Свернуть историю"
+      : `Показать все (${sortedHistory.length} мес.)`;
+    html += `
+      <button type="button" class="btn-history-toggle-all" id="btn-history-toggle-all">${toggleLabel}</button>
+    `;
+  }
+
   container.innerHTML = html;
+
+  const toggleAllBtn = document.getElementById("btn-history-toggle-all");
+  if (toggleAllBtn) {
+    toggleAllBtn.onclick = () => {
+      state.historyShowAll = !state.historyShowAll;
+      renderCashbackHistoryList();
+    };
+  }
 }
 
 // Нормализация наименования банка для единой группировки
@@ -3361,40 +4150,31 @@ function normalizeBankName(bankStr) {
   return str;
 }
 
-// Отрисовка разбивки кешбэка по банкам
+// Отрисовка разбивки кешбэка по банкам (с учётом текущего месяца в любом периоде!)
 function renderBanksBreakdown(monthKeys, period) {
   const container = document.getElementById("banks-breakdown-container");
   if (!container) return;
 
   const bankTotals = {};
+  const currentMonthKey = getMonthKeyFromDate(new Date());
 
-  // 1. Собираем кешбэк из истории за прошлые месяцы
-  state.cashbackHistory.forEach(h => {
+  // 1. Собираем кешбэк из истории за месяцы периода
+  (state.cashbackHistory || []).forEach(h => {
     if (period === "all" || monthKeys.includes(h.monthKey)) {
-      if (Array.isArray(h.byBank) && h.byBank.length > 0) {
-        h.byBank.forEach(b => {
-          if (b && b.bank && Number(b.amount) > 0) {
-            const bName = normalizeBankName(b.bank);
-            bankTotals[bName] = (bankTotals[bName] || 0) + Number(b.amount);
-          }
+      const normalized = getNormalizedHistoryBanks(h);
+      if (normalized.length > 0) {
+        normalized.forEach(([bName, amt]) => {
+          bankTotals[bName] = (bankTotals[bName] || 0) + amt;
         });
-      } else if (h.byCard && Object.keys(h.byCard).length > 0) {
-        Object.values(h.byCard).forEach(c => {
-          if (c && c.amount > 0) {
-            const bName = normalizeBankName(c.bank || c.name);
-            bankTotals[bName] = (bankTotals[bName] || 0) + Number(c.amount);
-          }
-        });
-      } else if (h.totalCashback > 0) {
-        const bName = normalizeBankName(h.note);
-        bankTotals[bName] = (bankTotals[bName] || 0) + Number(h.totalCashback);
+      } else if (Number(h.totalCashback) > 0) {
+        bankTotals["Прочие"] = (bankTotals["Прочие"] || 0) + Number(h.totalCashback);
       }
     }
   });
 
-  // 2. Добавляем текущий кешбэк по активным картам (если выбран текущий месяц или "всё время")
-  if (period === "month" || period === "all") {
-    state.cards.forEach(c => {
+  // 2. Добавляем текущий накопленный кешбэк по активным картам, если текущий месяц входит в выбранный период/столбец
+  if (period === "all" || monthKeys.includes(currentMonthKey)) {
+    (state.cards || []).forEach(c => {
       const amt = Number(c.accumulated) || 0;
       if (amt > 0) {
         const bName = normalizeBankName(c.bank || c.name);
@@ -3420,7 +4200,7 @@ function renderBanksBreakdown(monthKeys, period) {
     return `
       <div class="bank-breakdown-item">
         <div class="bank-breakdown-top">
-          <span class="bank-breakdown-name">${bankName}</span>
+          <span class="bank-breakdown-name">${escapeHtml(bankName)}</span>
           <span class="bank-breakdown-amount">+${bankAmount.toLocaleString('ru-RU')} ₽ <small style="color: var(--text-secondary); font-size: 11px; font-weight: 400;">(${pct}%)</small></span>
         </div>
         <div class="bank-breakdown-track">
@@ -3433,19 +4213,18 @@ function renderBanksBreakdown(monthKeys, period) {
   container.innerHTML = html;
 }
 
-// Вспомогательная функция для добавления строки банка в модалку истории
+// Вспомогательная функция для добавления строки банка в модалку истории (iPhone-безопасная CSS-сетка)
 function addHistoryBankRow(bankName = '', bankAmount = '') {
   const container = document.getElementById("history-banks-rows-container");
   if (!container) return;
 
   const row = document.createElement("div");
   row.className = "history-bank-row";
-  row.style.cssText = "display: flex; gap: 8px; align-items: center;";
 
   row.innerHTML = `
-    <input type="text" class="history-bank-name" placeholder="Название банка (Т-Банк, Альфа, МТС...)" value="${bankName}" style="flex: 2; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border-color); background: rgba(255,255,255,0.03); color: var(--text-primary); font-size: 13px; outline: none;">
-    <input type="number" class="history-bank-amount" placeholder="Сумма ₽" value="${bankAmount}" min="0" step="any" style="flex: 1; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border-color); background: rgba(255,255,255,0.03); color: var(--text-primary); font-size: 13px; outline: none;">
-    <button type="button" class="btn-icon btn-remove-bank-row" title="Удалить строку" style="width: 32px; height: 32px; flex-shrink: 0; color: var(--text-secondary); border-radius: 8px; border: 1px solid var(--border-color); background: transparent;">&times;</button>
+    <input type="text" class="history-bank-name" placeholder="Банк (МТС, Т-Банк...)" value="${escapeHtml(bankName)}">
+    <input type="number" class="history-bank-amount" inputmode="decimal" placeholder="Сумма ₽" value="${bankAmount}" min="0" step="any">
+    <button type="button" class="btn-remove-bank-row" title="Удалить строку">&times;</button>
   `;
 
   const amountInput = row.querySelector(".history-bank-amount");
@@ -3467,49 +4246,98 @@ function updateHistoryTotalFromRows() {
   amountInputs.forEach(inp => {
     sum += Number(inp.value) || 0;
   });
-  if (sum > 0) {
-    document.getElementById("history-entry-amount").value = sum;
+  const totalInput = document.getElementById("history-entry-amount");
+  if (totalInput && sum > 0) {
+    totalInput.value = sum;
   }
 }
 
-// Открытие модалки добавления/редактирования записи кешбэка за прошлый месяц
-function openHistoryEntryModal(historyId = null) {
+// Открытие модалки добавления/редактирования записи кешбэка за месяц
+function openHistoryEntryModal(historyId = null, prefillMonthKey = null) {
   const form = document.getElementById("history-entry-form");
   const titleEl = document.getElementById("history-entry-modal-title");
   const deleteBtn = document.getElementById("btn-delete-history-entry");
   const rowsContainer = document.getElementById("history-banks-rows-container");
+  const pullBox = document.getElementById("history-pull-cards-box");
+  const pullBtn = document.getElementById("btn-pull-cards-to-history");
+  const pullSumEl = document.getElementById("history-pull-cards-sum");
+  const resetWrap = document.getElementById("history-reset-cards-wrap");
+  const resetChk = document.getElementById("history-reset-cards-checkbox");
   if (!form || !rowsContainer) return;
 
   form.reset();
   rowsContainer.innerHTML = "";
   document.getElementById("history-entry-id").value = "";
+  if (resetWrap) resetWrap.style.display = "none";
+  if (resetChk) resetChk.checked = false;
+
+  initMonthStepper({
+    monthSelectId: "history-entry-month-select",
+    yearSelectId: "history-entry-year-select",
+    hiddenInputId: "history-entry-month",
+    prevBtnId: "history-month-step-prev",
+    nextBtnId: "history-month-step-next",
+    onChange: (mk) => {
+      if (titleEl) {
+        const isEditing = Boolean(document.getElementById("history-entry-id")?.value);
+        titleEl.textContent = `${isEditing ? 'Редактировать' : 'Кешбэк'} — ${formatMonthKeyFull(mk)}`;
+      }
+    }
+  });
 
   if (historyId) {
     const entry = state.cashbackHistory.find(h => h.id === historyId);
     if (entry) {
       document.getElementById("history-entry-id").value = entry.id;
-      document.getElementById("history-entry-month").value = entry.monthKey || "";
+      setMonthStepperValue(
+        { monthSelectId: "history-entry-month-select", yearSelectId: "history-entry-year-select", hiddenInputId: "history-entry-month" },
+        entry.monthKey || getMonthKeyFromDate(new Date())
+      );
       document.getElementById("history-entry-amount").value = entry.totalCashback || 0;
 
-      if (Array.isArray(entry.byBank) && entry.byBank.length > 0) {
-        entry.byBank.forEach(b => addHistoryBankRow(b.bank, b.amount));
-      } else if (entry.byCard && Object.keys(entry.byCard).length > 0) {
-        Object.values(entry.byCard).forEach(c => {
-          if (c && c.amount > 0) addHistoryBankRow(c.bank || c.name, c.amount);
-        });
+      const normalized = getNormalizedHistoryBanks(entry);
+      if (normalized.length > 0) {
+        normalized.forEach(([bName, amt]) => addHistoryBankRow(bName, amt));
       } else {
         addHistoryBankRow("", entry.totalCashback || "");
       }
 
-      if (titleEl) titleEl.textContent = `Редактировать — ${entry.label}`;
+      if (titleEl) titleEl.textContent = `Редактировать — ${entry.label || formatMonthKeyFull(entry.monthKey)}`;
       if (deleteBtn) deleteBtn.style.display = "block";
+      if (pullBox) pullBox.style.display = "none";
     }
   } else {
-    // По умолчанию прошлый месяц
+    // По умолчанию прошлый месяц (или конкретный переданный месяц)
     const now = new Date();
-    const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const prevMonthKey = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
-    document.getElementById("history-entry-month").value = prevMonthKey;
+    const prevMonthKey = prefillMonthKey || getMonthKeyFromDate(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+    setMonthStepperValue(
+      { monthSelectId: "history-entry-month-select", yearSelectId: "history-entry-year-select", hiddenInputId: "history-entry-month" },
+      prevMonthKey
+    );
+
+    // Если на картах сейчас есть накопленный кешбэк, предлагаем подтянуть его в 1 тап
+    const cardsAccSum = (state.cards || []).reduce((sum, c) => sum + (Number(c.accumulated) || 0), 0);
+    if (pullBox && pullBtn && pullSumEl && cardsAccSum > 0) {
+      pullSumEl.textContent = `+${cardsAccSum.toLocaleString('ru-RU')} ₽`;
+      pullBox.style.display = "block";
+      pullBtn.onclick = () => {
+        const bankTotals = {};
+        state.cards.forEach(c => {
+          const amt = Number(c.accumulated) || 0;
+          if (amt > 0) {
+            const bName = normalizeBankName(c.bank || c.name);
+            bankTotals[bName] = (bankTotals[bName] || 0) + amt;
+          }
+        });
+        rowsContainer.innerHTML = "";
+        Object.entries(bankTotals).forEach(([bName, amt]) => addHistoryBankRow(bName, amt));
+        updateHistoryTotalFromRows();
+        if (resetWrap) resetWrap.style.display = "flex";
+        if (resetChk) resetChk.checked = true;
+      };
+    } else if (pullBox) {
+      pullBox.style.display = "none";
+    }
 
     // Предзаполняем уникальные банки пользователя для удобства
     const uniqueBanks = [...new Set(state.cards.map(c => normalizeBankName(c.bank || c.name)).filter(Boolean))];
@@ -3519,14 +4347,14 @@ function openHistoryEntryModal(historyId = null) {
       addHistoryBankRow("", "");
     }
 
-    if (titleEl) titleEl.textContent = "Внести кешбэк за прошлый месяц";
+    if (titleEl) titleEl.textContent = `Кешбэк — ${formatMonthKeyFull(prevMonthKey)}`;
     if (deleteBtn) deleteBtn.style.display = "none";
   }
 
   openModal("history-entry-modal");
 }
 
-// Сохранение записи кешбэка за прошлый месяц
+// Сохранение записи кешбэка за месяц
 function saveHistoryEntry(e) {
   if (e) e.preventDefault();
 
@@ -3537,7 +4365,7 @@ function saveHistoryEntry(e) {
   if (!monthKey) return;
 
   const rows = document.querySelectorAll("#history-banks-rows-container .history-bank-row");
-  const byBank = [];
+  const mergedBankMap = {};
   let rowsSum = 0;
 
   rows.forEach(r => {
@@ -3546,18 +4374,16 @@ function saveHistoryEntry(e) {
     const bankName = bankInput ? bankInput.value.trim() : "";
     const bankAmt = amountInput ? (Number(amountInput.value) || 0) : 0;
 
-    if (bankName || bankAmt > 0) {
-      byBank.push({ bank: bankName || "Банк", amount: bankAmt });
+    if (bankAmt > 0) {
+      const normName = normalizeBankName(bankName || "Банк");
+      mergedBankMap[normName] = (mergedBankMap[normName] || 0) + bankAmt;
       rowsSum += bankAmt;
     }
   });
 
+  const byBank = Object.entries(mergedBankMap).map(([bank, amount]) => ({ bank, amount }));
   const totalCashback = rowsSum > 0 ? rowsSum : manualTotal;
-
-  const monthNames = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
-  const [yearStr, monthStr] = monthKey.split('-');
-  const monthIdx = parseInt(monthStr, 10) - 1;
-  const label = `${monthNames[monthIdx]} ${yearStr}`;
+  const label = formatMonthKeyFull(monthKey);
 
   const byCardObj = {};
   byBank.forEach((item, i) => {
@@ -3593,14 +4419,25 @@ function saveHistoryEntry(e) {
         timestamp: Date.now()
       });
     }
+
+    // Если пользователь нажал "Подтянуть с карт" и оставил галочку обнуления
+    const resetWrap = document.getElementById("history-reset-cards-wrap");
+    const resetChk = document.getElementById("history-reset-cards-checkbox");
+    if (resetWrap && resetWrap.style.display !== "none" && resetChk && resetChk.checked) {
+      state.cards.forEach(c => { c.accumulated = 0; });
+      saveState("cashback_cards", JSON.stringify(state.cards));
+      renderCards();
+      updateMonthTitle();
+    }
   }
 
   // Сортировка истории по убыванию даты
-  state.cashbackHistory.sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+  state.cashbackHistory.sort((a, b) => (b.monthKey || "").localeCompare(a.monthKey || ""));
 
   saveState("cashback_history", JSON.stringify(state.cashbackHistory));
   closeModal("history-entry-modal");
   renderAnalytics();
+  showCopyNotification(`Сохранено в историю: ${label}`);
 }
 
 // Удаление записи кешбэка за прошлый месяц
@@ -3664,15 +4501,24 @@ function setupAnalyticsEventListeners() {
     deleteHistoryBtn.onclick = deleteHistoryEntry;
   }
 
-  // Переключение периода аналитики
+  // Переключение подвкладок Аналитики (Обзор / Вклады / История)
+  document.querySelectorAll(".analytics-subtab").forEach(btn => {
+    btn.addEventListener("click", () => {
+      switchAnalyticsSubTab(btn.getAttribute("data-subtab"));
+    });
+  });
+
+  // Переключение периода аналитики (снимает выделение отдельного месяца!)
   document.querySelectorAll(".period-btn").forEach(btn => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".period-btn").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
+      state.selectedChartMonthKey = null;
       state.analyticsPeriod = btn.getAttribute("data-period");
       renderAnalytics();
     });
   });
+
+  // Инициализация настроек напоминаний и календаря
+  initNotificationSettingsUI();
 
   // Кнопки добавить вклад
   const addDepositHeaderBtn = document.getElementById("btn-add-deposit-header");
@@ -3709,12 +4555,15 @@ window.onload = () => {
   const storedKey = localStorage.getItem("sync_key");
   if (storedKey) {
     updateSyncIndicator("synced");
-    pullDataFromCloud(storedKey).catch(err => {
-      console.error("Ошибка автозагрузки при запуске:", err);
-      updateSyncIndicator("error");
-    });
+    pullDataFromCloud(storedKey)
+      .then(() => checkAndNotifyUpcomingSubscriptions(false))
+      .catch(err => {
+        console.error("Ошибка автозагрузки при запуске:", err);
+        updateSyncIndicator("error");
+      });
   } else {
     updateSyncIndicator("disconnected");
+    checkAndNotifyUpcomingSubscriptions(false);
   }
   
   // Автоматическое управление Service Worker (выключен на localhost для разработки, включен в сети)
