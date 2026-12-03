@@ -27,7 +27,7 @@
 ## 2. Расположение файлов и данных
 
 - `/opt/my-cashback/releases/<release>` – распакованные релизы, `release.env` (`600 root:root`, содержит тег `CASHBACK_IMAGE`).
-- `/opt/my-cashback/current` – символическая ссылка на активный проверенный релиз (на 3 декабря 2026: `/opt/my-cashback/releases/cashback-20261203-9d872a13b41a`).
+- `/opt/my-cashback/current` – символическая ссылка на активный проверенный релиз (на 4 декабря 2026: `/opt/my-cashback/releases/cashback-20261204-487712eb0008`; предыдущий релиз `cashback-20261203-9d872a13b41a` сохранён для отката).
 - `/opt/my-cashback/incoming` (`700 root:root`) – загруженные архивы релизов `.tar.gz` и контрольные суммы `.sha256`.
 - `/opt/my-cashback/data` (`700 1000:1000`, примонтирован в контейнер как `/data`) – постоянное хранилище `/api/sync`.
   - Каждый ключ синхронизации хранится в отдельном файле `sync-<sha256>.json` с атомарной записью (`tmp` + `fsync` + `rename`) и сериализацией параллельных записей по ключу.
@@ -199,6 +199,14 @@ python3 -B deploy/verify.py --loopback 8760
 ---
 
 ## 8. Журнал проверок выпуска
+
+### Релиз `cashback-20261204-487712eb0008` (4 декабря 2026)
+
+- Добавлены непрозрачные PNG-иконки (`apple-touch-icon.png` 180×180, `icon-192.png` 192×192, `icon-512.png` 512×512), сгенерированные из `icon.svg`, для корректного отображения значка PWA на экране «Домой» в iOS Safari.
+- Создан предрелизный бэкап `cashback-data-predeploy-20261203-213453.tar.gz`, проверен SHA-256 архива (`OK`).
+- Контейнер `my-cashback-web-1` обновлён на `127.0.0.1:8760` (`healthy`) без изменений и перезагрузки `Caddy`. Предыдущий релиз `cashback-20261203-9d872a13b41a` сохранён для отката.
+- Пройдены проверки `deploy/verify.py` по loopback и по публичному HTTPS для всех 11 статических ресурсов (включая `/apple-touch-icon.png`, `/apple-touch-icon-precomposed.png`, `/icon-192.png`, `/icon-512.png`), `404` для 5 служебных путей и негативные проверки `/api/sync`.
+- Перенесённые пользовательские данные в `/opt/my-cashback/data` сохранены без изменений; `https://score.maksport24.ru/health` -> `200`, `https://club.maksport24.ru/healthz` -> `200`, `https://cashback.maksport24.ru/api/health` -> `200`.
 
 ### Релиз `cashback-20261203-9d872a13b41a` (3 декабря 2026)
 
