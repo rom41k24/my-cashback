@@ -23,6 +23,10 @@ const STATIC_FILES = new Map([
   ['/app.js', { file: 'app.js', type: 'application/javascript; charset=utf-8', cache: 'public, max-age=3600' }],
   ['/manifest.json', { file: 'manifest.json', type: 'application/manifest+json; charset=utf-8', cache: 'no-cache' }],
   ['/icon.svg', { file: 'icon.svg', type: 'image/svg+xml', cache: 'public, max-age=86400' }],
+  ['/apple-touch-icon.png', { file: 'apple-touch-icon.png', type: 'image/png', cache: 'public, max-age=86400' }],
+  ['/apple-touch-icon-precomposed.png', { file: 'apple-touch-icon.png', type: 'image/png', cache: 'public, max-age=86400' }],
+  ['/icon-192.png', { file: 'icon-192.png', type: 'image/png', cache: 'public, max-age=86400' }],
+  ['/icon-512.png', { file: 'icon-512.png', type: 'image/png', cache: 'public, max-age=86400' }],
   ['/sw.js', { file: 'sw.js', type: 'application/javascript; charset=utf-8', cache: 'no-cache, no-store, must-revalidate' }],
 ]);
 

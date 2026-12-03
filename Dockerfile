@@ -2,7 +2,7 @@ FROM node:24-bookworm-slim
 
 WORKDIR /app
 
-COPY --chown=node:node package.json server.js index.html style.css app.js manifest.json icon.svg sw.js ./
+COPY --chown=node:node package.json server.js index.html style.css app.js manifest.json icon.svg apple-touch-icon.png icon-192.png icon-512.png sw.js ./
 
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0

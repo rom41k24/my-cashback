@@ -18,6 +18,10 @@ STATIC_ASSETS = [
     ("/app.js?v=35", "app.js", "application/javascript"),
     ("/manifest.json", "manifest.json", "application/manifest+json"),
     ("/icon.svg", "icon.svg", "image/svg+xml"),
+    ("/apple-touch-icon.png", "apple-touch-icon.png", "image/png"),
+    ("/apple-touch-icon-precomposed.png", "apple-touch-icon.png", "image/png"),
+    ("/icon-192.png", "icon-192.png", "image/png"),
+    ("/icon-512.png", "icon-512.png", "image/png"),
     ("/sw.js", "sw.js", "application/javascript"),
 ]
 
