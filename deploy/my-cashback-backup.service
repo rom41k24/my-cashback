@@ -1,0 +1,7 @@
+[Unit]
+Description=Create verified backup of my-cashback sync data
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/bin/bash /opt/my-cashback/current/deploy/backup.sh daily

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily backup of my-cashback sync data
+
+[Timer]
+OnCalendar=*-*-* 02:35:00
+Persistent=true
+RandomizedDelaySec=5m
+Unit=my-cashback-backup.service
+
+[Install]
+WantedBy=timers.target

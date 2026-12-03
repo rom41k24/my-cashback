@@ -1,0 +1,12 @@
+cashback.maksport24.ru {
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy 127.0.0.1:8760 {
+		transport http {
+			dial_timeout 2s
+			response_header_timeout 10s
+			max_conns_per_host 16
+		}
+	}
+}

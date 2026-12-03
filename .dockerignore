@@ -1,0 +1,9 @@
+.git
+.agents
+api
+deploy
+node_modules
+*.md
+*.tar.gz
+*.sha256
+.env*
