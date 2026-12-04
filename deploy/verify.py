@@ -15,7 +15,7 @@ STATIC_ASSETS = [
     ("/", "index.html", "text/html"),
     ("/index.html", "index.html", "text/html"),
     ("/style.css?v=35", "style.css", "text/css"),
-    ("/app.js?v=35", "app.js", "application/javascript"),
+    ("/app.js?v=36", "app.js", "application/javascript"),
     ("/manifest.json", "manifest.json", "application/manifest+json"),
     ("/icon.svg", "icon.svg", "image/svg+xml"),
     ("/apple-touch-icon.png", "apple-touch-icon.png", "image/png"),

@@ -2275,7 +2275,7 @@ async function pushDataToCloud() {
       const err = await response.json();
       throw new Error(err.error || 'Ошибка сохранения');
     }
-    console.log('Данные успешно сохранены в облаке Vercel KV!');
+    console.log('Данные успешно сохранены на сервере синхронизации.');
     updateSyncIndicator("synced");
   } catch (error) {
     console.error('Ошибка авто-сохранения в облако:', error);
@@ -2424,7 +2424,7 @@ function initSyncUI() {
       } catch (err) {
         localStorage.removeItem("sync_key");
         saveSyncKeyBtn.disabled = false;
-        showStatus("Ошибка подключения! Проверьте Storage в Vercel.", true);
+        showStatus("Ошибка подключения к серверу синхронизации. Проверьте интернет и повторите попытку.", true);
       }
     };
   }

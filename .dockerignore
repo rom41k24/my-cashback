@@ -1,6 +1,5 @@
 .git
 .agents
-api
 deploy
 node_modules
 *.md
